@@ -2001,6 +2001,10 @@ class IndependentClassificationAcceptanceTest {
                 new EmptyBoxWarehousePolicy(true, world.point(EMPTY), false, 0));
         complete(false);
         assertEquals(Collections.nCopies(2 / spare, Map.of(MinecraftItemIdentity.key(box()), spare)), offers(EMPTY, true));
+        assertEquals(2, game.placements);
+        assertEquals(2, game.recoveries);
+        assertEquals(2 / spare, Collections.frequency(world.arrivals, EMPTY), world.arrivals::toString);
+        assertEquals(2 / spare * 2, Collections.frequency(game.opens, EMPTY), game.opens::toString);
         assertEquals(List.of(Map.of(GLASS, 8)), boxesAt(BIN));
         assertEquals(List.of(Map.of(STONE, 6)), boxesAt(NEXT));
         assertEquals(Map.of("minecraft:bread", (34 - spare) * 64), MaterialCollectionWorld.counts(game.backpack));
@@ -2652,6 +2656,33 @@ class IndependentClassificationAcceptanceTest {
         assertEquals(Map.of(GLASS, 6), stock(LEFT));
         assertTrue(result.message().contains("未处理来源物品") && result.message().contains(GLASS + "=6"), result::message);
         anomaly(LEFT, "实收 0/10");
+    }
+
+    @ParameterizedTest @ValueSource(booleans = {true, false})
+    void takesBothShellsFromOneStockedSourceInsteadOfTwoSeparateLoans(boolean known) {
+        var boxed = new StoragePolicy(StorageMode.BOX_ONLY, 0, true, null);
+        glassBin(boxed);
+        world.bind(NEXT, Blocks.STONE.defaultBlockState(), boxed);
+        game.chest(NEXT);
+        game.chest(LEFT, box());
+        game.chest(SECOND, box(), box(), glass(8), new ItemStack(Items.STONE, 6));
+        var task = world.classification(false);
+        until(task, () -> !offers(SECOND, true).isEmpty());
+        if (known) {
+            for (var target : List.of(BIN, NEXT)) {
+                world.context.workspace().warehouse().observe(new ContainerTarget(target, "minecraft:barrel"),
+                        CacheSnapshot.from(27, List.of()));
+            }
+        }
+        finish(task, TaskModuleState.SUCCEEDED);
+        assertEquals(List.of(Map.of(GLASS, 8, STONE, 6), Map.of(MinecraftItemIdentity.key(box()), 2)),
+                offers(SECOND, true));
+        assertEquals(List.of(Map.of(GLASS, 8)), boxesAt(BIN));
+        assertEquals(List.of(Map.of(STONE, 6)), boxesAt(NEXT));
+        assertEquals(2, game.placements);
+        assertEquals(2, game.recoveries);
+        assertEquals(3, Collections.frequency(game.opens, SECOND), game.opens::toString);
+        assertEquals(known ? 1 : 2, Collections.frequency(world.arrivals, SECOND), world.arrivals::toString);
     }
 
     @Test void failedSourceBoxLoanReportsTheShellAndUsesTheNextSource() {

@@ -74,21 +74,15 @@ final class WarehouseDistribution implements TaskModuleExecutor {
     private boolean rangeFull;
     // Only the first eligible zone for each individual item competes for the next stop.
     private final Map<String, WarehouseCatalog.Route> continuing = new HashMap<>();
-    private WarehouseTrips trips = new WarehouseTrips();
+    private TransportDispatch trips = new TransportDispatch();
     private final Map<String, BlockPosition> supplies = new HashMap<>();
-    private final Set<String> partialDeliveries = new HashSet<>();
     private TransportPlanner.Action delivery;
     private int confirmedDelivery;
     // A full box split over several trips is still supplying the current zone's loose slots.
     private final Set<String> splitRemainders = new HashSet<>();
-    // Direct stops always come first, even on a trip carrying last trip's leftovers.
-    private final Set<String> deferred = new LinkedHashSet<>();
-    private final Set<String> carryOver = new HashSet<>();
     private final Set<String> forecastAttempts = new HashSet<>();
     private final Set<String> needsShell = new LinkedHashSet<>();
     private final Map<String, ArrayDeque<ContainerTarget>> collectedShells = new HashMap<>();
-    private boolean refilled;
-    private boolean returning;
     private final Map<String, String> rejected = new LinkedHashMap<>();
     private final Set<String> waitingForSpace = new HashSet<>();
     private TaskModuleExecutor active;
@@ -121,8 +115,7 @@ final class WarehouseDistribution implements TaskModuleExecutor {
     }
 
     void resumeTurn() {
-        trips = new WarehouseTrips();
-        partialDeliveries.clear();
+        trips = new TransportDispatch();
         supplies.clear();
         paused = yieldRequested = worked = false;
         pausedStock.clear();
@@ -137,8 +130,8 @@ final class WarehouseDistribution implements TaskModuleExecutor {
         ranges.clear();
         allowedShells = null;
         needsShell.clear();
+        forecastAttempts.clear();
         collectedShells.clear();
-        refilled = false;
         lastSource = null;
     }
 
@@ -379,16 +372,13 @@ final class WarehouseDistribution implements TaskModuleExecutor {
             // deposit of the offered item counts as a transport receipt.
             if (confirmedDelivery > 0) {
                 trips.confirm(confirmedDelivery);
-                if (confirmedDelivery < delivery.count()) partialDeliveries.add(delivery.id());
-                else partialDeliveries.remove(delivery.id());
             }
             delivery = null;
         }
-        boolean atBoundary = claimBatch && worked && !carryOver.isEmpty();
+        boolean atBoundary = claimBatch && worked && trips.hasBalance();
         refresh(!stopping && (claimBatch || !yieldRequested && !waitingForSpace.isEmpty()));
         claimBatch = false;
         var carried = backpack();
-        partialDeliveries.retainAll(carried.keySet());
         overflowProgress.keySet().retainAll(carried.keySet());
         packedCredit.keySet().retainAll(carried.keySet());
         var pack = context.inventory().backpackContents().orElseThrow();
@@ -411,16 +401,13 @@ final class WarehouseDistribution implements TaskModuleExecutor {
         if (!hasCargo) {
             reportDelivery();
             continuing.clear();
-            deferred.clear();
+            trips.clearPass();
             supplies.clear();
-            returning = false;
             needsShell.clear();
             forecastAttempts.clear();
             if (routing.range() == null) collectedShells.clear();
             checkedSupplies.clear();
-            refilled = false;
             waitingForSpace.clear();
-            if (phase == Phase.DELIVERING) carryOver.clear();
         }
         if (stopping) {
             if (carried.isEmpty()) finish(labels.operation() + "已停止", Map.of(), !stranded.isEmpty());
@@ -446,29 +433,29 @@ final class WarehouseDistribution implements TaskModuleExecutor {
     }
 
     private boolean deferDelivery() {
-        if (returning || packedCredit.containsKey(key)) return false;
-        deferred.add(key);
+        if (packedCredit.containsKey(key) || !trips.defer(key)) return false;
         stage = null;
         status = "先送完本趟能直接入箱的货物，稍后处理 " + key;
         return true;
     }
 
     private boolean readyThisPass(String item) {
-        return !deferred.contains(item) && !waitingForSpace.contains(item) && !rejected.containsKey(item);
+        return !trips.deferred().contains(item) && !waitingForSpace.contains(item) && !rejected.containsKey(item);
     }
 
     private void endDeliveryPass(Map<String, Integer> carried) {
-        // Once a balance has had a chance to combine with a fresh load, settle it on
-        // this return trip. Newly deferred items can still share the next load.
-        deferred.retainAll(carried.keySet());
-        if (!deferred.isEmpty() && (stopping || !returning && !yieldRequested)) {
-            boolean lastLoad = stopping || !hasPendingCargo() || !shouldRefill(carried);
-            boolean due = deferred.removeIf(item -> lastLoad || carryOver.contains(item));
-            if (due) {
-                returning = true;
-                status = "本趟直送完成，处理合并后的余货";
-                return;
-            }
+        var remaining = new LinkedHashSet<>(carried.keySet());
+        remaining.removeIf(k -> cargo.identity(k).kind() == EMPTY_BOX);
+        var decision = trips.afterDirect(remaining, stopping, yieldRequested, () -> {
+            if (!hasPendingCargo()) return null;
+            var balances = new LinkedHashMap<>(carried);
+            balances.keySet().retainAll(trips.deferred());
+            var pickup = planLoad(cargo.sources, balances, context.inventory().backpackContents().orElseThrow(), true);
+            return pickup == null ? null : pickup.action();
+        });
+        if (decision == TransportDispatch.Continuation.SETTLE) {
+            status = "本趟直送完成，处理合并后的余货";
+            return;
         }
         if (!rejected.isEmpty()) {
             var items = new LinkedHashMap<String, Integer>();
@@ -483,16 +470,12 @@ final class WarehouseDistribution implements TaskModuleExecutor {
             }
         }
         reportDelivery();
-        returning = false;
-        refilled = false;
-        carryOver.clear();
-        carried.keySet().stream().filter(k -> cargo.identity(k).kind() != EMPTY_BOX).forEach(carryOver::add);
         continuing.clear();
         if (yieldRequested && !stopping) {
             stageInterruption(carried);
             return;
         }
-        if (deferred.isEmpty()) {
+        if (decision == TransportDispatch.Continuation.END) {
             var shells = new LinkedHashMap<>(carried);
             shells.keySet().removeIf(k -> cargo.identity(k).kind() != EMPTY_BOX);
             if (!shells.isEmpty() && !stopping) {
@@ -504,7 +487,6 @@ final class WarehouseDistribution implements TaskModuleExecutor {
                     : "背包没有借盒空间，也没有能先送出的货物，请腾出一格");
             return;
         }
-        deferred.clear();
         if (!stopping) {
             phase = Phase.LOADING;
             claimBatch = true;
@@ -539,7 +521,7 @@ final class WarehouseDistribution implements TaskModuleExecutor {
                         : "中断存放位置无法暂存全部余货，请核对 " + handoff.remaining());
                 return;
             }
-            deferred.clear();
+            trips.clearPass();
             waitingForSpace.clear();
             phase = Phase.LOADING;
             if (!stopping) pause();
@@ -592,7 +574,7 @@ final class WarehouseDistribution implements TaskModuleExecutor {
 
         var options = new LinkedHashMap<ContainerTarget, Map<String, Integer>>();
         var unpack = new LinkedHashMap<ContainerTarget, String>();
-        boolean combineBoxes = hasCargo && (!carryOver.isEmpty()
+        boolean combineBoxes = hasCargo && (trips.hasBalance()
                 || carried.keySet().stream().noneMatch(k -> cargo.identity(k).kind() == LOOSE));
         for (var source : cargo.sources.entrySet()) {
             for (var item : source.getValue().entrySet()) {
@@ -611,26 +593,19 @@ final class WarehouseDistribution implements TaskModuleExecutor {
                 }
             }
         }
-        var pickup = planLoad(options, carried, pack, !carryOver.isEmpty() && !refilled);
-        if (pickup != null) {
-            takePlanned(pickup, options.get(pickup.target()), carried, pack);
+        var pickup = planLoad(options, carried, pack, trips.comparingRefill());
+        if (pickup != null && pickup.target() != null) {
+            var request = trips.pickup(options.get(pickup.target()));
+            fetch(pickup.target(), request, WithdrawalPlacement.CARGO, false, pickup.action());
         } else if (!unpack.isEmpty()) {
             var source = WarehouseTrips.first(here(), unpack.keySet());
             fetch(source, Map.of(unpack.get(source), 1), WithdrawalPlacement.CARGO);
         } else if (hasCargo) {
-            if (!beginDelivery(carried.keySet())) endDeliveryPass(carried);
+            if (!beginDelivery(carried.keySet(), pickup)) endDeliveryPass(carried);
         } else if (depositShells() && !cargoShells(carried).isEmpty()) settleEmpty(carried);
         else if (hasPendingCargo() && !carried.isEmpty()) stageEmptyShells(carried);
         else if (hasPendingCargo()) finish("背包没有足够的可用空间装货或操作潜影盒", Map.of(), true);
         else settleEmpty(carried);
-    }
-
-    private boolean shouldRefill(Map<String, Integer> carried) {
-        if (deferred.stream().allMatch(carryOver::contains)) return false;
-        var pack = context.inventory().backpackContents().orElseThrow();
-        var remaining = new LinkedHashMap<>(carried);
-        remaining.keySet().retainAll(deferred);
-        return planLoad(cargo.sources, remaining, pack, true) != null;
     }
 
     private BlockPosition here() {
@@ -694,7 +669,7 @@ final class WarehouseDistribution implements TaskModuleExecutor {
     // Rebuild from the whole offered manifest. Even shipments from different source
     // chests must compete for the same remaining space at a destination.
     private TransportPlanner.Action schedule(BlockPosition from, BackpackModule.Contents pack,
-            List<TransportPlanner.Cargo> goods) {
+            List<TransportPlanner.Cargo> goods, boolean includeSupplies) {
         var requests = new ArrayList<WarehouseStoragePlan.Request>();
         for (var shipment : goods) {
             var entry = cargo.identity(shipment.id());
@@ -711,13 +686,17 @@ final class WarehouseDistribution implements TaskModuleExecutor {
         }
         planned = allocations.plan(requests);
         var handling = new LinkedHashMap<String, TransportPlanner.Handling>();
+        var commonSupply = !includeSupplies || needsShell.isEmpty() || hasSpareShell() ? null
+                : TransportDispatch.supplyStand(from, supplyOptions(),
+                goods.stream().filter(c -> c.carried() > 0).map(TransportPlanner.Cargo::destination).toList(),
+                needsShell.size());
         var routed = new ArrayList<TransportPlanner.Cargo>();
         for (var shipment : goods) {
             var item = shipment.id();
             var entry = cargo.identity(item);
             var allocation = planned.get(item);
             var destination = shipment.destination();
-            var supply = shipment.supply();
+            var supply = needsShell.contains(item) ? commonSupply : shipment.supply();
             int cycles = 0, openings = 1;
             var visits = new ArrayList<BlockPosition>();
             if (allocation != null) {
@@ -731,10 +710,8 @@ final class WarehouseDistribution implements TaskModuleExecutor {
                 if (first.kind() == WarehouseStoragePlan.Kind.PACK && supply == null
                         && !shipment.sources().isEmpty() && pack.boxes().stream()
                                 .noneMatch(b -> !b.locked() && ItemIdentity.isEmptyBox(b.key()))) {
-                    var options = List.copyOf(sourceShells().keySet());
-                    var origin = TransportPlanner.supplyStop(from, options.isEmpty() ? shellBins() : options,
-                            WarehouseTrips::stand, null, List.of(destination), 1);
-                    if (origin != null) supply = stand(origin);
+                    supply = TransportDispatch.supplyStand(from, supplyOptions(), List.of(destination),
+                            Math.max(1, allocation.shells()));
                 }
                 for (var step : allocation.steps()) {
                     if (step.target() == null) continue;
@@ -760,24 +737,20 @@ final class WarehouseDistribution implements TaskModuleExecutor {
         // until the first real read, without comparing fictitious completed journeys.
         boolean uncertain = !planned.isEmpty() && planned.values().stream().allMatch(a ->
                 a.first().kind() == WarehouseStoragePlan.Kind.CHECK);
-        return trips.next(from, pack, routed, uncertain ? Map.of() : handling);
+        return trips.next(from, WarehouseTrips.space(pack), routed, handling, !uncertain);
     }
 
-    private record Pickup(TransportPlanner.Action action, ContainerTarget target) {}
+    // Preserve the first delivery selected by the whole-order rollout when loading ends.
+    private record Departure(TransportPlanner.Action action, ContainerTarget target) {}
 
-    private Pickup planLoad(Map<ContainerTarget, Map<String, Integer>> options,
+    private Departure planLoad(Map<ContainerTarget, Map<String, Integer>> options,
             Map<String, Integer> carried, BackpackModule.Contents pack, boolean refill) {
         var from = here();
         var stands = new LinkedHashMap<ContainerTarget, BlockPosition>();
         var stock = new LinkedHashMap<String, Map<BlockPosition, Integer>>();
-        boolean reserve = carried.keySet().stream().anyMatch(this::needsPackingSlot);
         options.forEach((target, counts) -> counts.forEach((item, n) -> {
             int wanted = sourceAmount(item, n, carried);
             if (wanted <= 0) return;
-            var entry = cargo.identity(item);
-            int keep = reserve || needsPackingSlot(item) ? operationSlots(pack) : 0;
-            int room = pack.cargoRemainingCapacity(item, entry.stackLimit()) - keep * entry.stackLimit();
-            if (room <= 0) return;
             // A range stocktake may already have left us within reach of the source.
             var stop = stands.computeIfAbsent(target, t -> (refill || routing.range() != null)
                     && t.entrances().stream().anyMatch(p -> context.navigation().isWithinInteractionRange(
@@ -793,38 +766,12 @@ final class WarehouseDistribution implements TaskModuleExecutor {
             goods.add(new TransportPlanner.Cargo(item, entry.stackLimit(), carried.getOrDefault(item, 0),
                     stock.getOrDefault(item, Map.of()), destinationOf(item), refill ? supplies.get(item) : null));
         }
-        var action = schedule(from, pack, goods);
-        if (action == null || action.kind() != TransportPlanner.Kind.LOAD) return null;
+        var action = schedule(from, pack, goods, refill);
+        if (action == null) return null;
+        if (action.kind() != TransportPlanner.Kind.LOAD) return new Departure(action, null);
         var target = stands.keySet().stream().filter(t -> stands.get(t).equals(action.stand())
                 && options.get(t).getOrDefault(action.id(), 0) > 0).findFirst().orElseThrow();
-        return new Pickup(action, target);
-    }
-
-    private void takePlanned(Pickup pickup, Map<String, Integer> stock,
-            Map<String, Integer> carried, BackpackModule.Contents pack) {
-        var action = pickup.action();
-        // One opening can also take other compatible stacks. Recheck actual main-inventory
-        // slack and reserve the recovery slot before adding anything to this request.
-        var planned = trips.pickupBatch();
-        int slots = pack.cargoFreeSlots();
-        boolean reserve = carried.keySet().stream().anyMatch(this::needsPackingSlot);
-        var request = new LinkedHashMap<String, Integer>();
-        for (var item : planned.keySet()) {
-            if (!stock.containsKey(item)) continue;
-            var entry = cargo.identity(item);
-            int size = entry.stackLimit();
-            int slack = stackSlack(pack, entry);
-            boolean keep = reserve || needsPackingSlot(item);
-            int spare = slots - (keep ? operationSlots(pack) : 0);
-            if (spare < 0) continue;
-            int amount = Math.min(stock.get(item), slack + spare * size);
-            amount = Math.min(amount, planned.get(item));
-            if (amount <= 0) continue;
-            request.put(item, amount);
-            slots -= Math.ceilDiv(Math.max(0, amount - slack), size);
-            reserve = keep;
-        }
-        fetch(pickup.target(), request, WithdrawalPlacement.CARGO, false, action);
+        return new Departure(action, target);
     }
 
     private boolean loadByMaterial(Map<String, Integer> carried, BackpackModule.Contents pack) {
@@ -840,10 +787,8 @@ final class WarehouseDistribution implements TaskModuleExecutor {
             return gather(focus, missing, carried, pack);
         }
         // With only one usable slot, keep the normal loose-first order until a stack can be topped up.
-        String loose = donors.keySet().stream().filter(k -> carried.containsKey(k)
-                        || donors.get(k) > 1 && pack.cargoFreeSlots() - operationSlots(pack) >= 2)
-                .max(Comparator.comparing((String k) -> carried.containsKey(k))
-                        .thenComparingLong(pooled::get).thenComparing(Comparator.naturalOrder())).orElse(null);
+        String loose = TransportDispatch.pool(donors, pooled, carried.keySet(),
+                pack.cargoFreeSlots() - operationSlots(pack));
         if (loose != null && gather(loose, Integer.MAX_VALUE, carried, pack)) return true;
         // Only park remainders if delivery frees room to combine more boxes on the next trip.
         if (pack.cargoFreeSlots() == 0 && !cargo.sources.isEmpty() && donors.values().stream().anyMatch(n -> n > 1)
@@ -890,7 +835,7 @@ final class WarehouseDistribution implements TaskModuleExecutor {
             supplies.put(key, stand(target));
             return;
         }
-        requestShell(target);
+        requestShell();
     }
 
     private List<ContainerTarget> shellBins() {
@@ -908,60 +853,57 @@ final class WarehouseDistribution implements TaskModuleExecutor {
                 .filter(t -> !checkedSupplies.contains(t)).toList();
     }
 
-    private boolean requestShell(ContainerTarget target) {
-        needsShell.add(key);
-        var sources = List.copyOf(sourceShells().keySet());
-        var options = sources.isEmpty() ? shellBins() : sources;
-        var source = TransportPlanner.supplyStop(here(), options, WarehouseTrips::stand,
-                null, List.of(stand(target)), 1);
-        if (source == null) {
-            supplies.remove(key);
+    private List<TransportDispatch.Source<ContainerTarget>> supplyOptions() {
+        var options = new ArrayList<TransportDispatch.Source<ContainerTarget>>();
+        var sources = sourceShells();
+        sources.forEach((source, item) -> options.add(new TransportDispatch.Source<>(
+                source, stand(source), cargo.sources.get(source).get(item))));
+        for (var bin : shellBins()) {
+            if (!sources.containsKey(bin)) {
+                // The permitted warehouse is verified on arrival. This is a visit limit, never stock credit.
+                options.add(new TransportDispatch.Source<>(bin, stand(bin), StoragePackingPlanner.BOX_SLOTS));
+            }
+        }
+        return options;
+    }
+
+    private boolean hasSpareShell() {
+        return backpack().keySet().stream().anyMatch(item -> cargo.identity(item).kind() == EMPTY_BOX);
+    }
+
+    private boolean requestShell() {
+        supplies.remove(key);
+        if (supplyOptions().isEmpty()) {
             needsShell.remove(key);
             return false;
         }
-        supplies.put(key, stand(source));
+        needsShell.add(key);
         return true;
     }
 
-    // Pool confirmed and forecast needs in a single visit. Speculative loans must
-    // fit after the known demand and leave a recovery slot.
-    private boolean collectPackingShells(Map<String, Integer> carried, BackpackModule.Contents pack,
+    private boolean visitBeforeDelivery(Map<String, Integer> carried,
             TransportPlanner.Action next, List<TransportPlanner.Cargo> goods) {
-        if (pack.freeSlots() == 0) return false;
-        boolean direct = next.kind() == TransportPlanner.Kind.DELIVER;
         int held = carried.entrySet().stream().filter(e -> cargo.identity(e.getKey()).kind() == EMPTY_BOX)
                 .mapToInt(Map.Entry::getValue).sum();
-        int missing = Math.max(0, (int) needsShell.stream().filter(carried::containsKey).count() - held);
-        var forecast = direct && !returning && held == 0
-                ? forecastShells(goods, pack.freeSlots() - missing - 1) : Map.<String, Integer>of();
-        if (missing == 0 && forecast.isEmpty()) return false;
-        if (direct && !returning && !forecast.containsKey(next.id()) && cargo.identity(next.id()).kind() == LOOSE
-                && itemRoute(cargo.identity(next.id())).targets().stream()
-                        .anyMatch(t -> t.storagePolicy().mode() == StorageMode.BOX_ONLY)) return false;
-        if (!direct && !needsShell.contains(next.id())) return false;
-        int reserve = direct && (!forecast.isEmpty() || needsPackingSlot(next.id())) ? 1 : 0;
-        int wanted = missing + forecast.values().stream().mapToInt(Integer::intValue).sum();
-        int count = Math.min(wanted, pack.freeSlots() - reserve);
-        if (count <= 0) return false;
-        var from = here();
-        var shells = sourceShells();
-        var stops = goods.stream().map(TransportPlanner.Cargo::destination).toList();
-        var sources = shells.keySet().stream().filter(t -> direct || stand(t).equals(next.stand())).toList();
-        var source = TransportPlanner.supplyStop(from, sources, WarehouseTrips::stand,
-                direct ? next.stand() : null, stops, count);
-        if (source != null) {
-            forecastAttempts.addAll(forecast.keySet());
-            var shell = shells.get(source);
-            fetch(source, Map.of(shell, Math.min(count, cargo.sources.get(source).get(shell))),
-                    WithdrawalPlacement.HOTBAR_FIRST, true);
+        int required = (int) needsShell.stream().filter(carried::containsKey).count();
+        var forecast = forecastShells(goods);
+        boolean inspect = cargo.identity(next.id()).kind() == LOOSE && itemRoute(cargo.identity(next.id()))
+                .targets().stream().anyMatch(t -> t.storagePolicy().mode() == StorageMode.BOX_ONLY);
+        var demand = new TransportDispatch.Demand(required, held, forecast, inspect,
+                needsShell.contains(next.id()), needsPackingSlot(next.id()) ? 1 : 0);
+        var visit = trips.beforeDelivery(here(), goods, demand,
+                required == 0 && forecast.isEmpty() ? List.<TransportDispatch.Source<ContainerTarget>>of()
+                        : supplyOptions(), pendingChecks(carried), WarehouseTrips::stand);
+        if (visit == null) return false;
+        var source = visit.location();
+        if (visit.inspection()) {
+            inspectBin(source, snapshot -> {});
             return true;
         }
-        var bins = shellBins().stream().filter(t -> direct || stand(t).equals(next.stand())).toList();
-        source = TransportPlanner.supplyStop(from, bins, WarehouseTrips::stand,
-                direct ? next.stand() : null, stops, count);
-        if (source == null) return false;
-        forecastAttempts.addAll(forecast.keySet());
-        collectWarehouseShells(source, count, reserve);
+        forecastAttempts.addAll(visit.forecasts());
+        var shell = sourceShells().get(source);
+        if (shell != null) fetch(source, Map.of(shell, visit.count()), WithdrawalPlacement.HOTBAR_FIRST, true);
+        else collectWarehouseShells(source, visit.count(), visit.reserve());
         return true;
     }
 
@@ -969,7 +911,7 @@ final class WarehouseDistribution implements TaskModuleExecutor {
         checkedSupplies.add(source);
         var scan = warehouse.stocktakeBestEffort(List.of(source));
         run(scan, false, result -> {
-            if (yieldRequested || stopping && !returning) return;
+            if (yieldRequested || stopping && !trips.returning()) return;
             if (scan.successfulCount() == 0) {
                 anomaly(source, "空盒仓库", result.message());
                 return;
@@ -1005,10 +947,6 @@ final class WarehouseDistribution implements TaskModuleExecutor {
     private void rememberShells(ContainerTarget source, Map<String, Integer> received) {
         received.forEach((item, count) -> collectedShells.computeIfAbsent(item, ignored -> new ArrayDeque<>())
                 .addAll(Collections.nCopies(count, source)));
-        // Only confirmed shells remove a pending supply stop. An empty slot is no
-        // longer needed to borrow a box that is already in the player's inventory.
-        int held = collectedShells.values().stream().mapToInt(Deque::size).sum();
-        needsShell.stream().limit(held).forEach(supplies::remove);
     }
 
     // Loose and intact cargo take precedence. Leave room to recover the opened box and borrow another.
@@ -1088,10 +1026,10 @@ final class WarehouseDistribution implements TaskModuleExecutor {
         var request = moves.withdrawal(target, items, placement);
         run(moves.visit(request), phase == Phase.LOADING, result -> {
             var received = request.transferred();
-            if (action != null) trips.confirm(received.getOrDefault(action.id(), 0));
+            if (action != null) trips.loaded(received);
             if (!received.isEmpty()) {
                 lastSource = target;
-                if (!carryOver.isEmpty() && placement == WithdrawalPlacement.CARGO) refilled = true;
+                if (action == null && placement == WithdrawalPlacement.CARGO) trips.cargoReceived();
                 if (shells) rememberShells(target, received);
             }
             var snapshot = request.hasFinalObservation() ? CacheSnapshot.from(request.contents()) : null;
@@ -1236,7 +1174,7 @@ final class WarehouseDistribution implements TaskModuleExecutor {
             var ready = backpack().keySet().stream().filter(k -> !k.equals(entry.key())
                     && unpackLimit(cargo.identity(k)) == 0).toList();
             if (beginDelivery(ready)) return;
-            if (!deferred.isEmpty() || !waitingForSpace.isEmpty() || !rejected.isEmpty()) endDeliveryPass(backpack());
+            if (!trips.deferred().isEmpty() || !waitingForSpace.isEmpty() || !rejected.isEmpty()) endDeliveryPass(backpack());
             else returnCargo(Map.of(entry.key(), 1), "缺少拆盒和回收空间");
             return;
         }
@@ -1271,8 +1209,7 @@ final class WarehouseDistribution implements TaskModuleExecutor {
 
     // Forecast the whole direct batch before passing a supply point. No prediction
     // changes delivery priority or the quantities recorded by the warehouse.
-    private Map<String, Integer> forecastShells(List<TransportPlanner.Cargo> goods, int room) {
-        if (room <= 0) return Map.of();
+    private Map<String, Integer> forecastShells(List<TransportPlanner.Cargo> goods) {
         var requested = new LinkedHashMap<String, Integer>();
         for (var shipment : goods) {
             String item = shipment.id();
@@ -1293,7 +1230,9 @@ final class WarehouseDistribution implements TaskModuleExecutor {
             if (deposits.snapshot(target) != null) {
                 var allocation = planned.get(item);
                 if (allocation == null || allocation.requiresInspectionOrLoan()) continue;
-                needed = allocation.shells();
+                // The rollout also accounts for future pickups. Pre-borrow only for cargo already held.
+                needed = Math.min(allocation.shells(), Math.ceilDiv(shipment.carried(),
+                        entry.stackLimit() * StoragePackingPlanner.BOX_SLOTS));
                 if (needed == 0) continue;
             } else {
                 if (!advice.frequent()) continue;
@@ -1301,21 +1240,17 @@ final class WarehouseDistribution implements TaskModuleExecutor {
                 if (estimate.isEmpty() || !considerSpare(advice, estimate.get())) continue;
                 needed = 1;
             }
-            int count = Math.min(room, needed);
-            requested.put(item, count);
-            room -= count;
-            if (room == 0) break;
+            requested.put(item, needed);
         }
         return requested;
     }
 
     // A postponed loan does not postpone its prerequisite inspection. Only the first
     // eligible bin in the current zone may compete with other stops, never a fallback.
-    private boolean checkBeforeDeparture(Map<String, Integer> carried, TransportPlanner.Action next) {
-        if (returning || deferred.isEmpty() || next.kind() != TransportPlanner.Kind.DELIVER) return false;
+    private List<ContainerTarget> pendingChecks(Map<String, Integer> carried) {
         var checks = new ArrayList<ContainerTarget>();
-        for (var item : deferred) {
-            if (!carried.containsKey(item) || !supplies.containsKey(item)
+        for (var item : trips.deferred()) {
+            if (!carried.containsKey(item) || (!supplies.containsKey(item) && !needsShell.contains(item))
                     || overflowProgress.containsKey(item) || waitingForSpace.contains(item)) continue;
             var entry = cargo.identity(item);
             for (var bin : itemRoute(entry).targets()) {
@@ -1327,13 +1262,14 @@ final class WarehouseDistribution implements TaskModuleExecutor {
                 break;
             }
         }
-        var first = trips.nextCheck(here(), deferred, checks);
-        if (first == null) return false;
-        inspectBin(first, snapshot -> {});
-        return true;
+        return checks;
     }
 
     private boolean beginDelivery(Collection<String> ready) {
+        return beginDelivery(ready, null);
+    }
+
+    private boolean beginDelivery(Collection<String> ready, Departure departure) {
         var carried = backpack();
         var pack = context.inventory().backpackContents().orElseThrow();
         var eligible = ready.stream().filter(this::readyThisPass)
@@ -1348,33 +1284,25 @@ final class WarehouseDistribution implements TaskModuleExecutor {
             // material's remaining box can be considered for splitting again.
             if (entry.contents().size() == 1 && eligible.contains(entry.contents().keySet().iterator().next())) continue;
             goods.add(new TransportPlanner.Cargo(item, entry.stackLimit(), carried.get(item),
-                    Map.of(), destinationOf(item), returning ? supplies.get(item) : null));
+                    Map.of(), destinationOf(item), trips.returning() ? supplies.get(item) : null));
         }
-        // Keep confirmed partial balances visible while other direct cargo is being
-        // delivered. Erasing one here would also erase its opportunity to combine.
-        for (var item : partialDeliveries) {
-            if (deferred.contains(item) && carried.containsKey(item)) {
-                goods.add(new TransportPlanner.Cargo(item, cargo.identity(item).stackLimit(),
-                        carried.get(item), Map.of(), destinationOf(item), null));
-            }
-        }
-        var action = schedule(here(), pack, goods);
-        if (action != null && deferred.contains(action.id())) {
-            goods.removeIf(c -> deferred.contains(c.id()));
-            action = schedule(here(), pack, goods);
-        }
+        // A policy prerequisite (for example loose quota before splitting a box)
+        // may remove the selected line. Re-submit only the legal work in that case.
+        var action = departure != null && goods.stream().anyMatch(c -> c.id().equals(departure.action().id()))
+                ? departure.action() : schedule(here(), pack, goods, trips.returning());
         if (action == null) {
             if (pack.freeSlots() == 0) {
-                for (var item : goods) if (item.supply() != null) waitingForSpace.add(item.id());
+                for (var item : goods) {
+                    if (item.supply() != null || needsShell.contains(item.id())) waitingForSpace.add(item.id());
+                }
             }
             return false;
         }
         var entry = cargo.identity(action.id());
         var candidate = itemRoute(entry);
         if (entry.kind() == FULL_BOX && surveyQuota(candidate.targets())) return true;
-        if ((!stopping && !yieldRequested || returning && action.kind() == TransportPlanner.Kind.SUPPLY)
-                && (collectPackingShells(carried, pack, action, goods)
-                || checkBeforeDeparture(carried, action))) return true;
+        if ((!stopping && !yieldRequested || trips.returning() && action.kind() == TransportPlanner.Kind.SUPPLY)
+                && visitBeforeDelivery(carried, action, goods)) return true;
         key = action.id();
         approvedSupply = action.kind() == TransportPlanner.Kind.SUPPLY ? action.stand() : null;
         needsShell.remove(key);
@@ -1477,7 +1405,7 @@ final class WarehouseDistribution implements TaskModuleExecutor {
         var destination = destinationOf(material);
         stock.forEach((item, counts) -> goods.add(new TransportPlanner.Cargo(item,
                 cargo.identity(item).stackLimit(), 0, counts, destination, null)));
-        var action = trips.next(here(), pack, goods);
+        var action = trips.next(here(), WarehouseTrips.space(pack), goods, Map.of(), false);
         if (action == null) return false;
         var source = requests.keySet().stream().filter(t -> stand(t).equals(action.stand())
                 && requests.get(t).containsKey(action.id())).findFirst().orElseThrow();
@@ -1489,6 +1417,7 @@ final class WarehouseDistribution implements TaskModuleExecutor {
     private String packingFocus(Map<String, Long> totals, Map<String, Integer> carried, BackpackModule.Contents pack) {
         int shells = (int) pack.boxes().stream().filter(b -> !b.locked() && b.slot() >= 9
                 && carried.getOrDefault(b.key(), 0) >= b.count() && cargo.identity(b.key()).kind() == EMPTY_BOX).count();
+        var choices = new ArrayList<TransportDispatch.Packing>();
         for (var total : totals.entrySet()) {
             String item = total.getKey();
             var entry = cargo.identity(item);
@@ -1505,9 +1434,10 @@ final class WarehouseDistribution implements TaskModuleExecutor {
                             && donor(b.key()) && cargo.identity(b.key()).contents().containsKey(item));
             int capacity = carried.getOrDefault(item, 0) + stackSlack(pack, entry)
                     + Math.max(0, pack.cargoFreeSlots() + shells + (freesSlot ? 1 : 0) - operationSlots(pack)) * size;
-            if (total.getValue() - full >= deficit && capacity >= full) return item;
+            choices.add(new TransportDispatch.Packing(item, carried.getOrDefault(item, 0),
+                    total.getValue() - deficit, full, capacity));
         }
-        return null;
+        return TransportDispatch.packing(choices);
     }
 
     private ContainerTarget sourceSite() {
@@ -2131,7 +2061,7 @@ final class WarehouseDistribution implements TaskModuleExecutor {
         // A missing receiver changes the manifest. Return even during the final delivery
         // pass: neither a stale half-box stop nor a delivery authorizes a warehouse trip.
         if (blockedLoan()) return;
-        if (!requestShell(target)) {
+        if (!requestShell()) {
             var store = context.workspace().cleanupPolicy().emptyBoxWarehouse();
             packingFailure = routing.range() != null ? "缺少可用空盒，请补充空潜影盒或配置空盒来源"
                     : store != null && store.enabled() ? "空盒仓库没有可用空盒" : "没有可用空潜影盒";
@@ -2142,11 +2072,7 @@ final class WarehouseDistribution implements TaskModuleExecutor {
             anomaly(target, "打包", packingFailure);
             return;
         }
-        if (returning && !carryOver.contains(key) && hasPendingCargo() && !stopping && !yieldRequested) {
-            // A previously viable receiver vanished. Reopen the refill comparison once
-            // for this balance, even if the original route was already on its return leg.
-            returning = false;
-        }
+        trips.supplyChanged(key, !stopping && !yieldRequested && hasPendingCargo());
         if (!deferDelivery()) {
             stage = null;
             status = "装盒需求发生变化，按剩余货物重新安排补给";
@@ -2157,13 +2083,13 @@ final class WarehouseDistribution implements TaskModuleExecutor {
     // next supply stop is closer and keeping it leaves room for another loan.
     private boolean continuePacking(ContainerTarget target, StoragePolicy policy,
             ClassificationManifest.Entry packed, int moved, int remaining) {
-        if (stage != Stage.PRIMARY || stopping || yieldRequested || !returning
+        if (stage != Stage.PRIMARY || stopping || yieldRequested
                 || moved <= 0 || remaining <= 0 || packed.kind() != FULL_BOX
-                || packedCredit.containsKey(packed.key()) || policy.partialBoxDestinationRef() == null
-                || context.inventory().backpackContents().orElseThrow().freeSlots() == 0) return false;
+                || packedCredit.containsKey(packed.key()) || policy.partialBoxDestinationRef() == null) return false;
         var sealed = new Load(Form.SEALED_BOX, packed.key(), packed.stackLimit(), false, false);
         if (deposits.query(target, policy, sealed) != Status.AVAILABLE) return false;
-        if (WarehouseTrips.firstBefore(here(), partials(policy), List.of(stand(target))) == null) return false;
+        if (!trips.continuePacking(here(), partials(policy).stream().map(WarehouseTrips::stand).toList(),
+                stand(target), context.inventory().backpackContents().orElseThrow().freeSlots())) return false;
 
         // The box is in the backpack, not delivered. Retain the exact zone and
         // count only the newly packed units when its deposit is confirmed.
@@ -2476,7 +2402,7 @@ final class WarehouseDistribution implements TaskModuleExecutor {
             if (quota.boxSpace() > 0 || quota.looseSpace() == 0) continue;
             if (deferDelivery()) {
                 // Retry after this load's direct stops, before refilling the backpack.
-                carryOver.add(key);
+                trips.requireSettlement(key);
                 status = "先送完本趟直送货物，再拆满盒补散货";
                 return true;
             }
@@ -2536,7 +2462,7 @@ final class WarehouseDistribution implements TaskModuleExecutor {
         if (stage == Stage.PRIMARY && cargo.identity(key).kind() != EMPTY_BOX && deferDelivery()) {
             // A short receipt without evidence of a full bin only routes this
             // balance to overflow. Fresh stock must get its own category attempt.
-            if (unverifiedSpace) carryOver.add(key);
+            if (unverifiedSpace) trips.requireSettlement(key);
             if (!routing.fallbacks(route).isEmpty()) overflowProgress.put(key, 0);
             return;
         }

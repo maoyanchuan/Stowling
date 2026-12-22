@@ -139,6 +139,12 @@ public final class WarehouseModule {
             protectedPositions = Set.copyOf(protectedPositions);
             issues = List.copyOf(issues);
         }
+
+        /** Attach an order produced by the global route planner. */
+        public OrganizationSelection withRoute(List<ContainerTarget> orderedRoute) {
+            return new OrganizationSelection(targets, checks, orderedRoute, overflow, emptyBoxes,
+                    protectedPositions, discovered, selected, normal, unknown, issues);
+        }
     }
 
     public record Quantities(Map<String, Integer> confirmed, Map<String, Integer> remaining,
@@ -237,8 +243,7 @@ public final class WarehouseModule {
         empty.forEach(target -> reserved.addAll(target.entrances()));
         var overflow = receivers(request.overflowRef(), OrganizationReceiver.OVERFLOW,
                 protectedPositions, reserved, request.excludedReceiverAreas(), issues);
-        var route = WarehouseRoute.withChecks(context, selected, checks);
-        return new OrganizationSelection(selected, checks, route, overflow, empty, protectedPositions,
+        return new OrganizationSelection(selected, checks, List.of(), overflow, empty, protectedPositions,
                 candidates.size(), selected.size(), normal, unknown, issues);
     }
 

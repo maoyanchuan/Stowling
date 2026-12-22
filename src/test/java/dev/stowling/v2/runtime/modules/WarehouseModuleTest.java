@@ -73,7 +73,7 @@ class WarehouseModuleTest {
                 new WarehouseModule.OrganizationSelectionRequest(List.of(A, A, B, C), true, List.of(), null, null));
 
         assertEquals(List.of(A), result.targets());
-        assertEquals(List.of(A), result.route());
+        assertEquals(List.of(), result.route());
         assertEquals(3, result.discovered());
         assertEquals(1, result.selected());
         assertEquals(1, result.normal());
@@ -89,7 +89,7 @@ class WarehouseModuleTest {
                 List.of(C, B, C), false, List.of(), null, null));
 
         assertEquals(List.of(C, B), result.targets());
-        assertEquals(List.of(C, B), result.route());
+        assertEquals(List.of(), result.route());
         assertEquals(2, result.discovered());
         assertEquals(2, result.selected());
         assertEquals(0, result.normal());

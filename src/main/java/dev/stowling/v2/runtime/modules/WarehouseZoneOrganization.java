@@ -152,6 +152,7 @@ final class WarehouseZoneOrganization implements TaskModuleExecutor {
         var selection = warehouse.selectOrganization(new WarehouseModule.OrganizationSelectionRequest(
                 List.copyOf(targets.values()), request.anomaliesOnly(), samples,
                 request.shells(), request.overflow(), Set.of()));
+        selection = selection.withRoute(WarehouseRoute.withChecks(context, selection.targets(), selection.checks()));
         selected.clear();
         selected.addAll(selection.targets());
         for (var issue : selection.issues()) {

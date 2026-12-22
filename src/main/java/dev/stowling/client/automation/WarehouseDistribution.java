@@ -598,14 +598,36 @@ final class WarehouseDistribution implements TaskModuleExecutor {
             var request = trips.pickup(options.get(pickup.target()));
             fetch(pickup.target(), request, WithdrawalPlacement.CARGO, false, pickup.action());
         } else if (!unpack.isEmpty()) {
-            var source = WarehouseTrips.first(here(), unpack.keySet());
-            fetch(source, Map.of(unpack.get(source), 1), WithdrawalPlacement.CARGO);
+            var action = planUnpack(unpack, pack);
+            if (action == null) {
+                if (hasCargo) beginDelivery(carried.keySet());
+                else finish("没有可按当前背包空间安排的来源盒", Map.of(), true);
+                return;
+            }
+            var source = unpack.keySet().stream()
+                    .filter(target -> stand(target).equals(action.stand()))
+                    .findFirst().orElse(null);
+            if (source == null) {
+                finish("来源盒路线未返回可执行位置", Map.of(), true);
+                return;
+            }
+            fetch(source, Map.of(action.id(), 1), WithdrawalPlacement.CARGO, false, action);
         } else if (hasCargo) {
             if (!beginDelivery(carried.keySet(), pickup)) endDeliveryPass(carried);
         } else if (depositShells() && !cargoShells(carried).isEmpty()) settleEmpty(carried);
         else if (hasPendingCargo() && !carried.isEmpty()) stageEmptyShells(carried);
         else if (hasPendingCargo()) finish("背包没有足够的可用空间装货或操作潜影盒", Map.of(), true);
         else settleEmpty(carried);
+    }
+
+    /** Source-box visits are offered to the global planner together with the current cargo. */
+    private TransportPlanner.Action planUnpack(Map<ContainerTarget, String> unpack,
+            BackpackModule.Contents pack) {
+        var goods = new ArrayList<TransportPlanner.Cargo>();
+        unpack.forEach((source, item) -> goods.add(new TransportPlanner.Cargo(item,
+                cargo.identity(item).stackLimit(), 0,
+                Map.of(stand(source), 1), destinationOf(item), null)));
+        return trips.next(here(), WarehouseTrips.space(pack), goods, Map.of(), false);
     }
 
     private BlockPosition here() {

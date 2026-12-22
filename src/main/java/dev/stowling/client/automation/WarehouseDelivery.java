@@ -21,6 +21,29 @@ final class WarehouseDelivery implements WarehouseModule.RangeTransfer {
     enum FailurePolicy { STOP, SKIP_UNREADABLE }
     record Request(ResourceReference source, List<ResourceReference> zones, FailurePolicy failures,
             boolean preprocessSourceBoxes, WarehouseDeliveryPolicy policy) {
+        /** Build the common classified-storage request from task declarations. */
+        Request(ResourceReference source, List<ResourceReference> zones,
+                dev.stowling.v2.model.ClassificationRouting routing, boolean preprocessSourceBoxes,
+                ResourceReference interruption) {
+            this(source, zones, FailurePolicy.SKIP_UNREADABLE, preprocessSourceBoxes,
+                    classifiedPolicy(routing, interruption));
+        }
+
+        private static WarehouseDeliveryPolicy classifiedPolicy(
+                dev.stowling.v2.model.ClassificationRouting routing,
+                ResourceReference interruption) {
+            return new WarehouseDeliveryPolicy(List.of(),
+                    routing.overflowTargets().stream().map(target ->
+                            new WarehouseDeliveryPolicy.Target(target.ref(), target.mode())).toList(),
+                    routing.unclassifiableTarget() == null ? null
+                            : new WarehouseDeliveryPolicy.Target(routing.unclassifiableTarget().ref(),
+                                    routing.unclassifiableTarget().mode()),
+                    true, WarehouseDeliveryPolicy.Priority.MATCHED_FIRST,
+                    WarehouseDeliveryPolicy.LocalFallback.BEFORE_SHARED,
+                    new WarehouseDeliveryPolicy.Pause(interruption, interruption != null, true),
+                    new WarehouseDeliveryPolicy.Labels("分类", "待分类区", "已分", "不可分类位置"));
+        }
+
         static Request toRange(WarehouseModule.RangeDeposit range) {
             var policy = new WarehouseDeliveryPolicy(List.of(), List.of(), null, range.includeUnlocked(),
                     WarehouseDeliveryPolicy.Priority.ROUTE_COST, WarehouseDeliveryPolicy.LocalFallback.DISABLED,

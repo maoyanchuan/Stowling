@@ -10,7 +10,6 @@ import dev.stowling.v2.model.TaskStep;
 import dev.stowling.v2.runtime.modules.TaskExecutionContext;
 import dev.stowling.v2.runtime.modules.TaskModuleExecutor;
 import dev.stowling.v2.runtime.modules.TaskModuleResult;
-import java.util.List;
 import java.util.function.Function;
 import net.minecraft.client.Minecraft;
 
@@ -23,21 +22,12 @@ final class IndependentClassification implements TaskModuleExecutor.Yieldable {
             ShulkerOperationsPort boxes, Function<ContainerTarget, ShulkerOperationsPort.PlacementConstraints> placement) {
         var settings = step.parameters();
         var destination = context.workspace().cleanupPolicy().destinationRef();
-        var pause = new WarehouseDeliveryPolicy.Pause(
-                destination == null ? null : ResourceReference.parse(destination), destination != null, true);
-        var policy = new WarehouseDeliveryPolicy(List.of(),
-                routing.overflowTargets().stream().map(IndependentClassification::target).toList(),
-                target(routing.unclassifiableTarget()), true, WarehouseDeliveryPolicy.Priority.MATCHED_FIRST,
-                WarehouseDeliveryPolicy.LocalFallback.BEFORE_SHARED, pause,
-                new WarehouseDeliveryPolicy.Labels("分类", "待分类区", "已分", "不可分类位置"));
-        var request = new WarehouseDelivery.Request(ResourceReference.parse(settings.get(ConfigValidator.CACHE_LOCATION_REF)),
-                ContainerCacheRefresh.readTargets(settings), WarehouseDelivery.FailurePolicy.SKIP_UNREADABLE,
-                Boolean.parseBoolean(settings.get("sourceBoxPreprocessingEnabled")), policy);
+        var request = new WarehouseDelivery.Request(
+                ResourceReference.parse(settings.get(ConfigValidator.CACHE_LOCATION_REF)),
+                ContainerCacheRefresh.readTargets(settings), routing,
+                Boolean.parseBoolean(settings.get("sourceBoxPreprocessingEnabled")),
+                destination == null ? null : ResourceReference.parse(destination));
         delivery = warehouses.delivery(client, context, request, containers, boxes, placement);
-    }
-
-    private static WarehouseDeliveryPolicy.Target target(ClassificationRouting.Target target) {
-        return target == null ? null : new WarehouseDeliveryPolicy.Target(target.ref(), target.mode());
     }
 
     @Override public TaskModuleResult start() { return delivery.start(); }

@@ -153,6 +153,21 @@ public final class TransportPlanner {
         offered = null;
     }
 
+    // A temporary constraint can hide an in-flight balance without cancelling its receipts.
+    void manifest(List<Cargo> available, Set<String> suspended) {
+        var ids = new HashSet<String>();
+        for (var item : available) {
+            ids.add(item.id());
+            update(item);
+        }
+        live.goods.keySet().retainAll(ids);
+        ids.addAll(suspended);
+        live.combined.retainAll(ids);
+        live.remainder.retainAll(ids);
+        live.postponed.removeIf(a -> !ids.contains(a.id()));
+        offered = null;
+    }
+
     /** Both capacities exclude locked/reserved slots. Total includes cargo slots. */
     public Plan plan(BlockPosition start, int cargoFree, int totalFree) {
         Objects.requireNonNull(start);
@@ -190,6 +205,14 @@ public final class TransportPlanner {
             }
         }
         return offer(best);
+    }
+
+    // Unknown destinations still require real stack slack and work space, but
+    // cannot be scored as completed journeys before their first observation.
+    Plan rolling(BlockPosition start, Space space, Map<String, Handling> requirements) {
+        if (uncertain) return new Plan(List.of(), Status.UNCONFIRMED);
+        handling = Map.copyOf(requirements);
+        return offer(preview(start, space.main(), space.main() + space.hotbar(), null, null));
     }
 
     private Plan offer(Plan plan) {
@@ -286,6 +309,52 @@ public final class TransportPlanner {
             live.apply(action, confirmed);
         }
         offered = null;
+    }
+
+    /** One physical opening. Never borrow a line from a later simulated trip. */
+    Map<String, Integer> batch(Map<String, Integer> stock, Space space) {
+        if (offered == null || offered.kind() != Kind.LOAD || uncertain)
+            throw new IllegalStateException("没有待执行的取货安排");
+        var request = new LinkedHashMap<String, Integer>();
+        var order = new java.util.LinkedHashSet<String>();
+        order.add(offered.id());
+        order.addAll(stock.keySet());
+        int free = space.main();
+        int reserve = live.goods.values().stream().filter(c -> c.carried() > 0)
+                .map(c -> handling.get(c.id())).filter(Objects::nonNull)
+                .mapToInt(Handling::workSlots).max().orElse(0);
+        for (var id : order) {
+            var c = live.goods.get(id);
+            if (c == null || !live.usable(c) || failed.contains(new Attempt(Kind.LOAD, id, offered.stand()))) continue;
+            int count = Math.min(stock.getOrDefault(id, 0), c.sources().getOrDefault(offered.stand(), 0));
+            if (id.equals(offered.id())) count = Math.min(count, offered.count());
+            var work = handling.get(id);
+            int keep = Math.max(reserve, work == null ? 0 : work.workSlots());
+            int slots = Math.min(free, free + space.hotbar() - keep);
+            if (slots < 0) continue;
+            int slack = work == null ? c.slots() * c.stackSize() - c.carried() : work.slack();
+            int amount = (int) Math.min(count, slack + (long) slots * c.stackSize());
+            if (amount <= 0) continue;
+            request.put(id, amount);
+            free -= Math.ceilDiv(Math.max(0, amount - slack), c.stackSize());
+            reserve = keep;
+        }
+        return Collections.unmodifiableMap(request);
+    }
+
+    void reportBatch(Map<String, Integer> request, Map<String, Integer> received) {
+        if (offered == null || offered.kind() != Kind.LOAD || uncertain || !request.containsKey(offered.id()))
+            throw new IllegalStateException("请核对本次取货清单");
+        received.forEach((id, n) -> {
+            if (n < 0 || n > request.getOrDefault(id, -1))
+                throw new IllegalArgumentException("实收超出本次取货清单");
+        });
+        var first = offered;
+        request.forEach((id, count) -> {
+            offered = new Action(first.trip(), Kind.LOAD, id, first.stand(), count);
+            int n = received.getOrDefault(id, 0);
+            report(offered, n > 0 ? Result.DONE : Result.NO_PROGRESS, n);
+        });
     }
 
     private final class State {

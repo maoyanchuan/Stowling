@@ -8,22 +8,22 @@ import dev.stowling.v2.runtime.modules.TaskModuleExecutor;
 import java.util.UUID;
 import java.util.function.Consumer;
 
+/** Strict task entry. All warehouse decisions and result translation live in the client adapter. */
 final class CraftRestockRound extends GoalExecution.Pausable
         implements TaskModuleExecutor.FoodPausable, TaskFlowExecutor.SiteCheck {
-    private final WarehouseReplenishment execution;
+    private final TaskModuleExecutor.FoodPausable execution;
 
-    CraftRestockRound(UUID runId, CraftRestockConfig config, RestockWork game, Consumer<CraftRestockResult> save) {
-        this(new WarehouseReplenishment(runId, new WarehouseReplenishment.Policy(config.maxBoxes(),
-                config.totalBoxes(), config.continuous(), config.boxStages(), config.refreshOnStart()),
-                game, save));
+    CraftRestockRound(UUID runId, CraftRestockConfig config, MinecraftRestockWork game,
+            Consumer<CraftRestockResult> save) {
+        this(game.create(runId, config, save));
     }
 
-    private CraftRestockRound(WarehouseReplenishment execution) {
+    CraftRestockRound(TaskModuleExecutor.FoodPausable execution) {
         super(execution);
         this.execution = execution;
     }
 
     public void requestFoodPause() { execution.requestFoodPause(); }
     public boolean pausedForFood() { return execution.pausedForFood(); }
-    public boolean needsSiteCheck() { return execution.needsSiteCheck(); }
+    public boolean needsSiteCheck() { return false; }
 }

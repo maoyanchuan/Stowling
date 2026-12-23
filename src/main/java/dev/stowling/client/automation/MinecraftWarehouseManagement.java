@@ -21,6 +21,11 @@ import dev.stowling.v2.runtime.modules.ContainerInteractionReceipt;
 import dev.stowling.v2.runtime.modules.TaskModuleExecutor;
 import dev.stowling.v2.runtime.modules.TaskModuleResult;
 import dev.stowling.v2.runtime.modules.TaskModuleState;
+import dev.stowling.v2.runtime.modules.CraftingExecutionRequest;
+import dev.stowling.v2.runtime.modules.CraftingExecutionResult;
+import dev.stowling.v2.runtime.modules.TransportPlanner;
+import dev.stowling.v2.runtime.modules.WarehouseVisit;
+import java.util.function.Consumer;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -62,6 +67,50 @@ public final class MinecraftWarehouseManagement {
             MinecraftContainerModule containers, ShulkerOperationsPort boxes,
             Function<ContainerTarget, ShulkerOperationsPort.PlacementConstraints> placement) {
         return new WarehouseDelivery(client, context, request, this, containers, boxes, placement);
+    }
+
+    WarehouseStockOrder stockOrder(TaskExecutionContext context, WarehouseStockOrder.Request request,
+            MinecraftContainerModule containers, ShulkerOperationsPort boxes,
+            Function<ContainerTarget, ShulkerOperationsPort.PlacementConstraints> sites) {
+        var stock = context.workspace().warehouse();
+        var access = storage(context, containers, false);
+        var operations = new WarehouseStockOrder.Operations() {
+            public BlockPosition here() {
+                var p = minecraft.player.blockPosition();
+                return new BlockPosition(p.getX(), p.getY(), p.getZ());
+            }
+
+            public TransportPlanner.Space space() {
+                return WarehouseTrips.space(context.inventory().backpackContents().orElseThrow());
+            }
+
+            public Supplier<TaskModuleResult> visit(WarehouseStockOrder.Access kind, ContainerTarget target,
+                    Map<String, Integer> items, Consumer<Map<String, Integer>> receipt) {
+                var operation = switch (kind) {
+                    case READ -> access.read(target, null);
+                    case STORE -> access.depositInOrder(target, items);
+                    case TAKE -> access.transfer(target, items, true, null,
+                            items.keySet().stream().anyMatch(ItemIdentity::isBox)
+                                    ? WithdrawalPlacement.HOTBAR_FIRST : WithdrawalPlacement.CARGO);
+                };
+                var visit = new WarehouseVisit(context.navigation(), target,
+                        () -> observeRequest(stock, operation, null));
+                return () -> {
+                    var result = visit.tick();
+                    if (!ClassificationTransfers.pending(result)) {
+                        receipt.accept(operation.transferred());
+                        if (!operation.hasFinalObservation()) stock.recheck(target);
+                    }
+                    return result;
+                };
+            }
+
+            public Supplier<CraftingExecutionResult> craft(CraftingExecutionRequest execution) {
+                return context.crafting().start(execution)::poll;
+            }
+        };
+        return new WarehouseStockOrder(request, stock, operations, context.crafting(),
+                context.workspace().inventoryAccount(), boxes, sites);
     }
 
     WarehouseModule requests(TaskExecutionContext context, MinecraftContainerModule containers,

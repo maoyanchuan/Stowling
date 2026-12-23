@@ -52,6 +52,21 @@ public final class CraftingModule {
         return planner.plan(snapshot, request);
     }
 
+    /**
+     * Plan new production without observing or changing the world. Available stock includes
+     * the supplied unlocked stacks, listed individually in withdrawal order. Workspace
+     * includes their slots. The production limit counts actual output, including excess.
+     */
+    public CraftingBatchPlan planBatches(CraftingRecipeSnapshot snapshot, CraftingPlanRequest request,
+            int workspace, List<CraftingRecipeSnapshot.Amount> carried, int productionLimit) {
+        return CraftingBatchPlan.plan(planner, snapshot, request, workspace, carried, productionLimit, stackLimit);
+    }
+
+    /** Convert a shared budget of stacks to whole items, rounding down only at the end. */
+    public int remainingProduction(String target, long perItemStacks, long totalStacks, Map<String, Long> confirmed) {
+        return CraftingBatchPlan.remaining(target, perItemStacks, totalStacks, confirmed, stackLimit);
+    }
+
     public OptionalLong maximum(CraftingRecipeSnapshot snapshot, CraftingPlanRequest request) {
         return planner.maximum(snapshot, request);
     }

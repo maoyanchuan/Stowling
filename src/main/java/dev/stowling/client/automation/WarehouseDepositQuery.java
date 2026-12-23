@@ -31,8 +31,12 @@ final class WarehouseDepositQuery {
     private final Function<ContainerTarget, Optional<ContainerStockSnapshot>> reads;
 
     WarehouseDepositQuery(WarehouseStock stock) {
+        this(stock, stock.observationsFromNow());
+    }
+
+    WarehouseDepositQuery(WarehouseStock stock, Function<ContainerTarget, Optional<ContainerStockSnapshot>> reads) {
         ledger = stock;
-        reads = stock.observationsFromNow();
+        this.reads = reads;
     }
 
     CacheSnapshot snapshot(ContainerTarget target) {

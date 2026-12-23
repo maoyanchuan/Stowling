@@ -316,7 +316,7 @@ public final class MinecraftStorageAutomation implements StorageAutomationPort {
     public TaskModuleExecutor craftRestock(TaskExecutionContext context,
             dev.stowling.v2.model.CraftRestockConfig config,
             Consumer<dev.stowling.v2.model.CraftRestockResult> save) {
-        var game = new MinecraftRestockWork(minecraft, context, config,
+        var game = new MinecraftRestockWork(minecraft, context, config, warehouses,
                 containerAccess, shulkerOperations(context),
                 (anchor, area) -> placementConstraints(context, anchor, area, null));
         return new CraftRestockRound(context.workspace().runId(), config, game, save);

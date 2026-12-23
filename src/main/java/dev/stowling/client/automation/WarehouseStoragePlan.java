@@ -58,6 +58,32 @@ final class WarehouseStoragePlan {
         return Collections.unmodifiableMap(result);
     }
 
+    /** Reserve intact freight and subsequent loose loads against the same physical slots. */
+    final class Projection {
+        private final Map<BlockPosition, Bin> bins = new HashMap<>();
+
+        ContainerTarget intact(List<ContainerTarget> targets, Load load) {
+            if (load.form() != Form.FULL_BOX && load.form() != Form.PARTIAL_BOX)
+                throw new IllegalArgumentException("需要纯装潜影盒");
+            for (var target : targets) {
+                var policy = target.storagePolicy();
+                if (policy.mode() == StorageMode.NORMAL || load.form() == Form.PARTIAL_BOX
+                        && (!policy.allowPartialBoxes() || policy.partialBoxDestinationRef() != null)) continue;
+                if (policy.mode() == StorageMode.PER_ITEM_MIXED
+                        && deficit(targets, load.item(), load.limit(), bins) != 0) continue;
+                var bin = bin(bins, target);
+                if (bin == null || bin.boxSpace(policy) == 0) continue;
+                bin.boxes++;
+                return target;
+            }
+            return null;
+        }
+
+        Allocation allocate(Request request) {
+            return WarehouseStoragePlan.this.allocate(request, bins);
+        }
+    }
+
     private Bin bin(Map<BlockPosition, Bin> bins, ContainerTarget target) {
         return bins.computeIfAbsent(target.physicalPosition(), ignored -> {
             var stock = reads.usable(target);

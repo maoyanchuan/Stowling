@@ -13,6 +13,11 @@ base {
 }
 
 repositories {
+    mavenLocal {
+        content {
+            includeGroup 'com.stowling.modules'
+        }
+    }
     mavenCentral()
 }
 
@@ -22,6 +27,8 @@ dependencies {
     implementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
     implementation "org.xerial:sqlite-jdbc:3.54.1.0"
     include "org.xerial:sqlite-jdbc:3.54.1.0"
+    implementation "com.stowling.modules:stowling-modules:${project.stowling_modules_version}"
+    include "com.stowling.modules:stowling-modules:${project.stowling_modules_version}"
 
     testImplementation "com.google.code.gson:gson:2.13.2"
     testImplementation "org.junit.jupiter:junit-jupiter:6.1.3"

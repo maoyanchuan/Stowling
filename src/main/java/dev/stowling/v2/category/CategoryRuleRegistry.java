@@ -1,48 +1,30 @@
 package dev.stowling.v2.category;
 
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
-import java.util.Objects;
 
+/** Saved rule identifiers and labels used by the editors and configuration validator. */
 public final class CategoryRuleRegistry {
-    private final Map<String, CategoryRule> rules;
-    private final List<CategoryRuleDefinition> definitions;
+    public static final String CONTAINER_CONTENTS = "MARKER_CONTAINER_CONTENTS";
+    public static final String UNSTACKABLE = "UNSTACKABLE_ITEMS";
 
-    public CategoryRuleRegistry(List<CategoryRule> rules) {
-        Map<String, CategoryRule> byId = new LinkedHashMap<>();
-        for (CategoryRule rule : rules) {
-            CategoryRule previous = byId.putIfAbsent(rule.id(), rule);
-            if (previous != null) {
-                throw new IllegalArgumentException(
-                        "duplicate category rule: " + rule.id()
-                );
-            }
-        }
-        this.rules = Map.copyOf(byId);
-        this.definitions = rules.stream()
-                .map(CategoryRule::definition)
-                .toList();
-    }
+    private static final CategoryRuleRegistry STANDARD = new CategoryRuleRegistry();
+    private final List<CategoryRuleDefinition> definitions = List.of(
+            new CategoryRuleDefinition("DIRECT_BLOCK_ID", "智能识别",
+                    "自动读取摆放方块、展示框、展示架和花盆内物品，并将物品 ID 与待存物品精确比较。"),
+            new CategoryRuleDefinition(CONTAINER_CONTENTS, "标记箱/木桶",
+                    "读取标记箱或木桶的全部物品，默认对应同列储存区；可选择对应整片储存区。"),
+            new CategoryRuleDefinition(UNSTACKABLE, "不可堆叠物品（排除潜影盒）",
+                    "读取展示框样品，按原版红石分类分组收纳不可堆叠物品，排除潜影盒。"));
+
+    private CategoryRuleRegistry() {}
 
     public static CategoryRuleRegistry standard() {
-        return new CategoryRuleRegistry(List.of(
-                new DirectBlockIdCategoryRule(),
-                new ContainerContentsCategoryRule(),
-                new UnstackableCategoryRule()
-        ));
+        return STANDARD;
     }
 
-    public CategoryRule require(String id) {
-        CategoryRule rule = rules.get(
-                Objects.requireNonNull(id, "id")
-        );
-        if (rule == null) {
-            throw new IllegalArgumentException(
-                    "unknown category rule: " + id
-            );
-        }
-        return rule;
+    public CategoryRuleDefinition require(String id) {
+        return definitions.stream().filter(rule -> rule.id().equals(id)).findFirst()
+                .orElseThrow(() -> new IllegalArgumentException("unknown category rule: " + id));
     }
 
     public List<CategoryRuleDefinition> definitions() {

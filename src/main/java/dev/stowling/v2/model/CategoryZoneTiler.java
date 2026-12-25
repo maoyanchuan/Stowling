@@ -1,7 +1,7 @@
 package dev.stowling.v2.model;
 
 import dev.stowling.domain.BlockPosition;
-import dev.stowling.v2.category.UnstackableCategoryRule;
+import dev.stowling.v2.category.CategoryRuleRegistry;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
@@ -42,7 +42,7 @@ public final class CategoryZoneTiler {
             int markerSpan = span(template.markerArea(), expansion.direction());
             int storageSpan = span(template.storageArea(), expansion.direction());
             if (markerSpan != storageSpan && !template.wholeStorage()
-                    && !UnstackableCategoryRule.ID.equals(template.ruleId())) {
+                    && !CategoryRuleRegistry.UNSTACKABLE.equals(template.ruleId())) {
                 throw new IllegalArgumentException(
                         "每个分类物的识别区和储存区在展开方向上的长度必须一致"
                 );
@@ -108,12 +108,12 @@ public final class CategoryZoneTiler {
     public static CategoryBindingDefinition templateFor(CategoryZoneDefinition zone, int index) {
         if (zone.scan() != null) {
             long slices = zone.scan().slices().stream().filter(slice -> slice.reason().isEmpty()).count();
-            long containers = dev.stowling.v2.scan.CategoryScanEngine.storageBlocks(zone.scan()).size();
+            long containers = dev.stowling.v2.scan.SavedCategoryLayout.storageBlocks(zone.scan()).size();
             if (slices * containers == zone.bindings().size() && zone.scan().slices().stream()
                     .allMatch(slice -> slice.skippedTemplateIds().isEmpty())) {
-                return dev.stowling.v2.scan.CategoryScanEngine.templateFor(zone.scan(), index);
+                return dev.stowling.v2.scan.SavedCategoryLayout.templateFor(zone.scan(), index);
             }
-            return dev.stowling.v2.scan.CategoryScanEngine.templateFor(zone.scan(),
+            return dev.stowling.v2.scan.SavedCategoryLayout.templateFor(zone.scan(),
                     zone.bindings().get(index).id());
         }
         if (zone.expansion() == null || index < zone.expansion().templateCount()) {

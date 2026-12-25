@@ -1,6 +1,5 @@
 package dev.stowling.v2.model;
 
-import dev.stowling.v2.category.UnstackableCategoryRule;
 import dev.stowling.v2.config.ConfigValidator;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -10,8 +9,8 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
-import java.util.function.UnaryOperator;
 
+/** Validates and migrates interaction settings from saved configurations. */
 public final class TaskInteractionCompiler {
     private static final String OPERATION = "operation";
 
@@ -38,44 +37,11 @@ public final class TaskInteractionCompiler {
             TaskDefinition task,
             List<TaskTriggerDefinition> triggers
     ) {
-        return compile(task, triggers, UnaryOperator.identity());
-    }
-
-    /** Bind old region-only targets in the run's private zone map, leaving the saved regions editable. */
-    public static TaskDefinition compileForRun(TaskDefinition task, List<TaskTriggerDefinition> triggers,
-            Map<UUID, RegionDefinition> regions, Map<UUID, CategoryZoneDefinition> zones) {
-        return compile(task, triggers, step -> {
-            var cache = ResourceReference.parse(step.parameters().get(ConfigValidator.REGION_REF));
-            if (!regions.containsKey(cache.uuid())) throw new IllegalArgumentException("不可堆叠分类的缓存区域不存在");
-            var storage = ResourceReference.parse(step.parameters().get(ConfigValidator.TARGET_REF));
-            var region = regions.get(storage.uuid());
-            if (region == null) throw new IllegalArgumentException("不可堆叠储存区不存在");
-            var bounds = new AreaBounds(region.firstX(), region.firstY(), region.firstZ(),
-                    region.secondX(), region.secondY(), region.secondZ());
-            var binding = new CategoryBindingDefinition(UUID.randomUUID(), bounds, bounds, UnstackableCategoryRule.ID);
-            var zone = new CategoryZoneDefinition(UUID.randomUUID(), region.name(), List.of(binding));
-            zones.put(zone.id(), zone);
-            var targets = new com.google.gson.JsonArray();
-            targets.add(ResourceReference.of(ResourceType.CATEGORY_ZONE, zone.id()).encode());
-            return TaskStep.action(step.id(), AutoClassifyDefinition.CLASSIFICATION_MODULE, Map.of(
-                    ConfigValidator.CACHE_LOCATION_REF, cache.encode(),
-                    ContainerCacheRefresh.TARGET_REFS, targets.toString()));
-        });
-    }
-
-    private static TaskDefinition compile(TaskDefinition task, List<TaskTriggerDefinition> triggers,
-            UnaryOperator<TaskStep> bindUnstackable) {
         Objects.requireNonNull(task, "task");
         List<TaskTriggerDefinition> frozenTriggers = List.copyOf(
                 Objects.requireNonNull(triggers, "triggers")
         );
-        List<TaskStep> steps = compileSteps(task, task.steps(), frozenTriggers, bindUnstackable);
-        // Resolve this only on the runnable copy. An inherited destination must follow future edits.
-        var cleanup = task.cleanupPolicy();
-        if (task.isCraftRestock() && cleanup.destinationRef() == null) {
-            String overflow = steps.getFirst().parameters().get("overflowRef");
-            if (overflow != null && !overflow.isBlank()) cleanup = cleanup.withDestination(overflow);
-        }
+        List<TaskStep> steps = compileSteps(task, task.steps(), frozenTriggers);
         return new TaskDefinition(
                 task.id(),
                 task.name(),
@@ -87,7 +53,7 @@ public final class TaskInteractionCompiler {
                 task.defaultInterruptionFlow(),
                 task.requeueAfterInterruption(),
                 task.folderId(),
-                cleanup,
+                task.cleanupPolicy(),
                 task.autoEatOptions()
         );
     }
@@ -283,15 +249,14 @@ public final class TaskInteractionCompiler {
     private static List<TaskStep> compileSteps(
             TaskDefinition task,
             List<TaskStep> steps,
-            List<TaskTriggerDefinition> triggers,
-            UnaryOperator<TaskStep> bindUnstackable
+            List<TaskTriggerDefinition> triggers
     ) {
         List<TaskStep> result = new ArrayList<>();
         for (TaskStep step : steps) {
             if (step.kind() == TaskStepKind.ACTION
                     && ConfigValidator.SORT_UNSTACKABLE_ITEMS.equals(step.moduleId())) {
                 validateUnstackable(step);
-                result.add(bindUnstackable.apply(step));
+                result.add(step);
                 continue;
             }
             if (ConfigValidator.COLLECT_DROPPED_ITEMS.equals(step.moduleId())
@@ -299,12 +264,11 @@ public final class TaskInteractionCompiler {
                 result.add(collect(task, step, triggers));
                 continue;
             }
-            List<TaskStep> nested = compileSteps(task, step.steps(), triggers, bindUnstackable);
+            List<TaskStep> nested = compileSteps(task, step.steps(), triggers);
             List<TaskStep> otherwise = compileSteps(
                     task,
                     step.otherwise(),
-                    triggers,
-                    bindUnstackable
+                    triggers
             );
             if (nested.equals(step.steps())
                     && otherwise.equals(step.otherwise())) {

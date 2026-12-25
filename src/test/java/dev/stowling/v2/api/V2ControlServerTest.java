@@ -2,7 +2,6 @@ package dev.stowling.v2.api;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -11,14 +10,9 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-import dev.stowling.automation.NavigationPort;
-import dev.stowling.automation.NavigationStatus;
-import dev.stowling.automation.DroppedItem;
-import dev.stowling.automation.DroppedItemObserverPort;
 import dev.stowling.domain.BlockPosition;
 import dev.stowling.inventory.WarehouseInventory;
-import dev.stowling.schedule.StopOutcome;
-import dev.stowling.v2.category.UnstackableCategoryRule;
+import dev.stowling.v2.category.CategoryRuleRegistry;
 import dev.stowling.v2.config.ConfigStore;
 import dev.stowling.v2.config.StartupConfiguration;
 import dev.stowling.v2.control.V2ControlService;
@@ -29,14 +23,7 @@ import dev.stowling.v2.model.CategoryBindingDefinition;
 import dev.stowling.v2.model.CategoryZoneDefinition;
 import dev.stowling.v2.model.CoordinateCatalog;
 import dev.stowling.v2.model.CoordinatePoint;
-import dev.stowling.v2.runtime.TaskRunManager;
-import dev.stowling.v2.runtime.modules.TaskModuleRuntimeRegistry;
-import dev.stowling.v2.runtime.modules.StandardTaskModuleFactories;
 import dev.stowling.v2.model.RegionDefinition;
-import dev.stowling.v2.model.TaskDefinition;
-import dev.stowling.v2.model.TaskPriority;
-import dev.stowling.v2.model.TaskStep;
-import dev.stowling.v2.model.TaskTriggerDefinition;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.URI;
@@ -47,7 +34,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -62,9 +48,8 @@ class V2ControlServerTest {
         var box = new WarehouseInventory.Container("box", "箱子", "world",
                 List.of(new BlockPosition(12, 34, 56)), java.time.Instant.EPOCH,
                 54, 51, 0, 0, 0, items);
-        var service = new V2ControlServiceImpl(store, new TaskRunManager(new FailedNavigation()),
-                List::of, new dev.stowling.v2.config.StorageSettingsStore(),
-                () -> new WarehouseInventory("READY", "", "world", java.time.Instant.EPOCH,
+        var service = new V2ControlServiceImpl(store, List::of, new dev.stowling.v2.config.StorageSettingsStore(),
+                force -> new WarehouseInventory("READY", "", "world", java.time.Instant.EPOCH,
                         List.of(box), List.of()));
         try (var fixture = new Fixture(service)) {
             String header = "X-Stowling-View";
@@ -90,8 +75,7 @@ class V2ControlServerTest {
         var store = new ConfigStore(directory.resolve("stowling.json"));
         store.loadOrReset();
         var flags = new java.util.ArrayList<Boolean>();
-        var service = new V2ControlServiceImpl(store, new TaskRunManager(new FailedNavigation()),
-                () -> { throw new AssertionError("inventory traversal"); }, new dev.stowling.v2.config.StorageSettingsStore(),
+        var service = new V2ControlServiceImpl(store, () -> { throw new AssertionError("inventory traversal"); }, new dev.stowling.v2.config.StorageSettingsStore(),
                 force -> {
                     flags.add(force);
                     return new dev.stowling.inventory.WarehouseInventory("READY", "", "", java.time.Instant.EPOCH,
@@ -139,7 +123,7 @@ class V2ControlServerTest {
                 new CategoryBindingDefinition(UUID.randomUUID(), markers, storage, "DIRECT_BLOCK_ID")));
         store.save(store.loadOrReset().revision(), new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION,
                 List.of(point), List.of(), List.of(cache), List.of(zone)));
-        var service = new V2ControlServiceImpl(store, new TaskRunManager(new FailedNavigation()), List::of);
+        var service = new V2ControlServiceImpl(store, List::of);
         String endpoint = "/v1/auto-classify-tasks";
         var body = JsonParser.parseString("""
                 {"kind":"%s","detection":{"coordinateRef":"coordinate:%s"},
@@ -197,7 +181,7 @@ class V2ControlServerTest {
                 new CategoryBindingDefinition(UUID.randomUUID(), markers, storage, "DIRECT_BLOCK_ID")));
         store.save(store.loadOrReset().revision(), new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION,
                 List.of(point), List.of(), List.of(cache), List.of(zone)));
-        var service = new V2ControlServiceImpl(store, new TaskRunManager(new FailedNavigation()), List::of);
+        var service = new V2ControlServiceImpl(store, List::of);
         String endpoint = "/v1/auto-classify-tasks";
         try (var fixture = new Fixture(service)) {
             for (String kind : List.of("PICKUP", "CLASSIFICATION")) {
@@ -241,7 +225,7 @@ class V2ControlServerTest {
         var region = new RegionDefinition(UUID.randomUUID(), "Cache", 0, 64, 0, 2, 64, 2);
         store.save(store.loadOrReset().revision(), new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION,
                 List.of(), List.of(), List.of(region)));
-        var service = new V2ControlServiceImpl(store, new TaskRunManager(new FailedNavigation()), List::of);
+        var service = new V2ControlServiceImpl(store, List::of);
         try (var fixture = new Fixture(service)) {
             var request = JsonParser.parseString("""
                     {"steps":[{"moduleId":"REFRESH_CONTAINER_CACHE","parameters":{
@@ -265,654 +249,6 @@ class V2ControlServerTest {
     }
 
     @Test
-    void scanDiagnosticsRetainFailedReadsAndStayOutOfTaskRuns() throws Exception {
-        var store = new ConfigStore(directory.resolve("scan-diagnostics.json"));
-        store.loadOrReset();
-        var service = new V2ControlServiceImpl(store, new TaskRunManager(new FailedNavigation()),
-                List::of);
-        try (var fixture = new Fixture(service)) {
-            String path = "/v1/category-zones/scan-diagnostics";
-            assertEquals(405, fixture.send(path, "POST", "{}").statusCode());
-            assertEquals(400, fixture.send(path, "GET", "{}").statusCode());
-            var request = new JsonObject();
-            request.add("area", new Gson().toJsonTree(
-                    dev.stowling.v2.scan.CategoryScanEngineTest.AREA));
-            assertEquals(400, fixture.send("/v1/category-zones/scan", "POST",
-                    request.toString()).statusCode());
-            var history = object(fixture.send(path, "GET", null));
-            var summary = history.getAsJsonArray("scans").get(0).getAsJsonObject();
-            assertEquals("FAILED", summary.get("state").getAsString());
-            String detailPath = path + "/" + summary.get("id").getAsString();
-            var detail = object(fixture.send(detailPath, "GET", null));
-            assertEquals(summary.get("id"), detail.getAsJsonObject("summary").get("id"));
-            assertEquals(404, fixture.send(path + "/" + UUID.randomUUID(), "GET", null)
-                    .statusCode());
-            assertTrue(object(fixture.send("/v1/task-runs", "GET", null))
-                    .getAsJsonArray("runs").isEmpty());
-            assertTrue(object(fixture.send("/v1/task-runs", "GET", null))
-                    .getAsJsonArray("queue").isEmpty());
-
-            assertEquals(400, fixture.send(path, "DELETE", "{}").statusCode());
-            assertEquals(history, object(fixture.send(path, "GET", null)));
-            var deleted = fixture.send(path, "DELETE", null);
-            assertEquals(200, deleted.statusCode(), deleted.body());
-            history.add("scans", new JsonArray());
-            assertEquals(history, object(deleted));
-            assertEquals(history, object(fixture.send(path, "GET", null)));
-            assertEquals(404, fixture.send(detailPath, "GET", null).statusCode());
-
-            assertEquals(400, fixture.send("/v1/category-zones/scan", "POST",
-                    request.toString()).statusCode());
-            var after = object(fixture.send(path, "GET", null));
-            assertEquals(history.get("session"), after.get("session"));
-            assertEquals(1, after.getAsJsonArray("scans").size());
-            var newScan = after.getAsJsonArray("scans").get(0).getAsJsonObject();
-            assertFalse(summary.get("id").equals(newScan.get("id")));
-            assertEquals(200, fixture.send(path + "/" + newScan.get("id").getAsString(),
-                    "GET", null).statusCode());
-        }
-    }
-
-    @Test
-    void deleteTaskRunsRemovesFinishedDiagnosticsAndPreservesLiveRunsAndTriggers() throws Exception {
-        var manager = new TaskRunManager(new FailedNavigation());
-        var point = new CoordinatePoint(UUID.randomUUID(), "Target", 0, 64, 0);
-        var steps = List.of(TaskStep.action(UUID.randomUUID(), "MOVE_TO_COORDINATE",
-                Map.of("targetRef", "coordinate:" + point.id())));
-        var first = new TaskDefinition(UUID.randomUUID(), "First", steps);
-        var second = new TaskDefinition(UUID.randomUUID(), "Second", steps);
-        var trigger = TaskTriggerDefinition.droppedItems(UUID.randomUUID(), "Drops", first.id(),
-                TaskPriority.NORMAL, 20, 100, point.id(), "minecraft:stone");
-        var config = new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION, List.of(point),
-                List.of(first, second), List.of(), List.of(), List.of(trigger));
-        var store = new ConfigStore(directory.resolve("clear-runs.json"));
-        store.save(store.loadOrReset().revision(), config);
-        var service = new V2ControlServiceImpl(store, manager, List::of);
-
-        var finished = manager.startOnce(first, config).runId();
-        manager.tick();
-        manager.tick();
-        var active = manager.startOnce(first, config).runId();
-        var queued = manager.startOnce(second, config).runId();
-        var log = manager.diagnostics();
-        log.append(queued, "TASK", "", "RUN", "STATE", "QUEUED", "queued", 0, false);
-        var activeBefore = log.readRun(active);
-        var queuedBefore = log.readRun(queued);
-        assertNotNull(log.readRun(finished).context());
-        assertFalse(log.readRun(finished).events().isEmpty());
-        assertNotNull(activeBefore.context());
-
-        try (var fixture = new Fixture(service)) {
-            String path = "/v1/task-runs";
-            var expected = object(fixture.send(path, "GET", null));
-            assertEquals(3, expected.getAsJsonArray("runs").size());
-            var activity = expected.getAsJsonArray("activity");
-            assertEquals(3, activity.size());
-            assertEquals("START", activity.get(0).getAsJsonObject().get("kind").getAsString());
-            assertEquals("RESULT", activity.get(1).getAsJsonObject().get("kind").getAsString());
-            assertEquals(active.toString(), activity.get(2).getAsJsonObject().get("runId").getAsString());
-            assertEquals(queued.toString(), expected.getAsJsonArray("queue").get(0)
-                    .getAsJsonObject().get("runId").getAsString());
-            assertEquals(1, expected.getAsJsonArray("triggers").size());
-            assertEquals(405, fixture.send(path, "POST", "{}").statusCode());
-            assertEquals(400, fixture.send(path, "DELETE", "{}").statusCode());
-            assertEquals(expected, object(fixture.send(path, "GET", null)));
-
-            var deleted = fixture.send(path, "DELETE", null);
-            assertEquals(200, deleted.statusCode(), deleted.body());
-            activity.asList().clear();
-            expected.getAsJsonArray("runs").asList().removeIf(run -> run.getAsJsonObject()
-                    .get("runId").getAsString().equals(finished.toString()));
-            assertEquals(expected, object(deleted));
-            assertEquals(expected, object(fixture.send(path, "GET", null)));
-            assertTrue(log.readRun(finished).events().isEmpty());
-            assertNull(log.readRun(finished).context());
-            assertEquals(activeBefore.events(), log.readRun(active).events());
-            assertEquals(activeBefore.context(), log.readRun(active).context());
-            assertEquals(queuedBefore.events(), log.readRun(queued).events());
-
-            manager.tick();
-            manager.tick();
-            assertTrue(log.readRun(active).events().size() > activeBefore.events().size());
-            assertNotNull(log.readRun(queued).context());
-        }
-    }
-
-    @Test
-    void savingScansRechecksTheWorldWithoutFillingHoles() throws Exception {
-        var store = new ConfigStore(directory.resolve("scanned.json"));
-        store.loadOrReset();
-        var observed = new java.util.concurrent.atomic.AtomicReference<>(
-                dev.stowling.v2.scan.CategoryScanEngineTest.world(-1, -1));
-        var reads = new java.util.concurrent.atomic.AtomicInteger();
-        var service = new V2ControlServiceImpl(store, new TaskRunManager(new FailedNavigation()),
-                List::of).withCategoryScanner(area -> {
-                    reads.incrementAndGet();
-                    var world = observed.get();
-                    return new dev.stowling.v2.scan.CategoryScanSnapshot(area, world.dimension(),
-                            world.blocks(), world.markers(), world.markerAnchors(), world.frames());
-                });
-        var gson = new Gson();
-        var request = new JsonObject();
-        request.add("area", gson.toJsonTree(dev.stowling.v2.scan.CategoryScanEngineTest.AREA));
-        request.add("categoryOptions", gson.toJsonTree(
-                dev.stowling.v2.scan.CategoryScanEngineTest.OPTIONS));
-        try (var fixture = new Fixture(service)) {
-            String path = "/v1/category-zones/scan";
-            assertEquals(405, fixture.send(path, "GET", null).statusCode());
-            var fractional = request.deepCopy();
-            fractional.getAsJsonObject("area").addProperty("firstX", 0.5);
-            assertEquals(400, fixture.send(path, "POST", fractional.toString()).statusCode());
-            assertEquals(0, reads.get());
-            var preview = fixture.send(path, "POST", request.toString());
-            assertEquals(200, preview.statusCode(), preview.body());
-            String previewId = object(preview).get("diagnosticId").getAsString();
-            var previewLog = object(fixture.send(path + "-diagnostics/" + previewId,
-                    "GET", null));
-            assertEquals(previewId, previewLog.getAsJsonObject("summary").get("id").getAsString());
-            assertEquals(previewId, previewLog.getAsJsonObject("result")
-                    .get("diagnosticId").getAsString());
-            assertFalse(previewLog.getAsJsonObject("world").getAsJsonArray("blocks").isEmpty());
-            request.add("scan", object(preview).get("scan"));
-            observed.set(dev.stowling.v2.scan.CategoryScanEngineTest.world(2, -1));
-            var checked = fixture.send(path, "POST", request.toString());
-            assertEquals(200, checked.statusCode(), checked.body());
-            assertEquals(9, object(checked).getAsJsonArray("bindings").size());
-            var body = new JsonObject();
-            body.addProperty("name", "Scanned");
-            body.add("overallArea", request.get("area"));
-            body.add("categoryOptions", request.get("categoryOptions"));
-            body.add("scan", object(checked).get("scan"));
-            var templates = body.getAsJsonObject("scan").getAsJsonArray("templates");
-            body.add("bindings", scanBindings(templates));
-            var saved = fixture.send("/v1/category-zones", "POST", body.toString());
-            assertEquals(201, saved.statusCode(), saved.body());
-            var zone = object(saved).getAsJsonArray("categoryZones").get(0).getAsJsonObject();
-            assertEquals(9, zone.getAsJsonArray("bindings").size());
-            body.add("revision", object(saved).get("revision"));
-            body.add("scan", zone.get("scan"));
-            var mixedOptions = body.getAsJsonObject("categoryOptions").deepCopy();
-            mixedOptions.addProperty("storageMethod", "mixed");
-            mixedOptions.addProperty("bulkStacks", 18);
-            mixedOptions.addProperty("refillLoose", true);
-            body.add("categoryOptions", mixedOptions);
-            body.getAsJsonArray("bindings").get(0).getAsJsonObject().addProperty("name", "混合母版");
-            var policyUpdated = fixture.send("/v1/category-zones/" + zone.get("id").getAsString(),
-                    "PUT", body.toString());
-            assertEquals(200, policyUpdated.statusCode(), policyUpdated.body());
-            assertEquals(3, reads.get());
-            var savedMixed = new ConfigStore(directory.resolve("scanned.json")).read().config()
-                    .categoryZones().getFirst();
-            assertEquals(9, savedMixed.bindings().size());
-            assertTrue(savedMixed.bindings().stream().allMatch(b ->
-                    b.storagePolicy().mode() == dev.stowling.v2.model.StorageMode.MIXED
-                            && Integer.valueOf(18).equals(b.storagePolicy().looseSlots())
-                            && b.storagePolicy().refillLoose()
-                            && "混合母版".equals(b.name())));
-            body.add("revision", object(policyUpdated).get("revision"));
-            body.add("scan", object(policyUpdated).getAsJsonArray("categoryZones")
-                    .get(0).getAsJsonObject().get("scan"));
-            mixedOptions.addProperty("ignoreRepeatedBlocks", true);
-            body.add("categoryOptions", mixedOptions);
-            var updated = fixture.send("/v1/category-zones/" + zone.get("id").getAsString(),
-                    "PUT", body.toString());
-            assertEquals(200, updated.statusCode(), updated.body());
-            assertEquals(9, new ConfigStore(directory.resolve("scanned.json")).read().config()
-                    .categoryZones().getFirst().bindings().size());
-            assertEquals(4, reads.get());
-            var history = object(fixture.send(path + "-diagnostics", "GET", null));
-            assertEquals(3, history.getAsJsonArray("scans").size());
-            assertEquals("SAVE", history.getAsJsonArray("scans").get(0).getAsJsonObject()
-                    .get("operation").getAsString());
-            assertEquals(404, fixture.send(path + "-diagnostics/" + previewId,
-                    "GET", null).statusCode());
-        }
-    }
-
-    @Test
-    void supportSelectionsSurviveLegacyStorageEditsAndOnlyExplicitRemovalClearsThem() throws Exception {
-        var file = directory.resolve("supports.json");
-        var store = new ConfigStore(file);
-        store.loadOrReset();
-        var world = dev.stowling.v2.scan.CategoryScanEngineTest.world(-1, -1);
-        var options = dev.stowling.v2.scan.CategoryScanEngineTest.OPTIONS;
-        var scan = dev.stowling.v2.scan.CategoryScanEngine.preview(world, options).scan();
-        var service = new V2ControlServiceImpl(store, new TaskRunManager(new FailedNavigation()), List::of)
-                .withCategoryScanner(area -> world);
-        var gson = new Gson();
-        var body = new JsonObject();
-        body.addProperty("name", "Supports");
-        body.add("overallArea", gson.toJsonTree(world.area()));
-        body.add("scan", gson.toJsonTree(scan));
-        body.add("bindings", scanBindings(body.getAsJsonObject("scan").getAsJsonArray("templates")));
-        var settings = gson.toJsonTree(options).getAsJsonObject();
-        settings.addProperty("ignoreSupportBlock", true);
-        settings.addProperty("supportBlock", "minecraft:quartz_block");
-        settings.addProperty("multiItemBindingsEnabled", true);
-        settings.add("multiItemBindings", com.google.gson.JsonParser.parseString("""
-                [{"name":"铁","targetType":"marker-id","markerId":"minecraft:dirt","itemIds":"minecraft:iron_ingot"}]
-                """));
-        body.add("categoryOptions", settings);
-        var group = body.getAsJsonArray("bindings").get(0).getAsJsonObject();
-        group.addProperty("optionsEnabled", true);
-        group.add("categoryOptions", settings.deepCopy());
-        group.add("standingArea", gson.toJsonTree(new dev.stowling.v2.model.AreaBounds(0, 64, 0, 0, 64, 0)));
-        String key = "supportBlockAssignments";
-        var selection = com.google.gson.JsonParser.parseString("""
-                {"itemId":"minecraft:stone","dimension":"minecraft:overworld","position":{"x":3,"y":64,"z":3}}
-                """).getAsJsonObject();
-        body.add(key, gson.toJsonTree(List.of(selection, selection)));
-        try (var fixture = new Fixture(service)) {
-            String path = "/v1/category-zones";
-            var saved = fixture.send(path, "POST", body.toString());
-            assertEquals(201, saved.statusCode(), saved.body());
-            var zone = store.read().config().categoryZones().getFirst();
-            assertEquals(1, zone.supportBlockAssignments().size());
-            path += "/" + zone.id();
-            body.add("scan", gson.toJsonTree(zone.scan()));
-            body.add("revision", object(saved).get("revision"));
-            body.remove(key);
-            group.remove("optionsEnabled");
-            group.remove("categoryOptions");
-            group.remove("standingArea");
-            for (var field : List.of("ignoreSupportBlock", "supportBlock", "multiItemBindingsEnabled",
-                    "multiItemBindings")) settings.remove(field);
-            settings.addProperty("storageMethod", "mixed");
-            settings.addProperty("bulkStacks", 18);
-            var updated = fixture.send(path, "PUT", body.toString());
-            assertEquals(200, updated.statusCode(), updated.body());
-            var restored = new ConfigStore(file).read().config().categoryZones().getFirst();
-            assertEquals(zone.supportBlockAssignments(), restored.supportBlockAssignments());
-            assertEquals(zone.scan().templates(), restored.scan().templates());
-            assertEquals(zone.categoryOptions().multiItemBindings(), restored.categoryOptions().multiItemBindings());
-            assertTrue(restored.categoryOptions().multiItemBindingsEnabled());
-            assertEquals(List.of("minecraft:quartz_block"), restored.categoryOptions().ignoredBlockIds());
-            assertEquals("mixed", restored.categoryOptions().storageMethod());
-            body.add("revision", object(updated).get("revision"));
-            selection.getAsJsonObject("position").addProperty("x", 6.5);
-            body.add(key, gson.toJsonTree(List.of(selection)));
-            assertEquals(400, fixture.send(path, "PUT", body.toString()).statusCode());
-            selection.getAsJsonObject("position").addProperty("x", 4);
-            body.add(key, gson.toJsonTree(List.of(selection)));
-            var rejected = fixture.send(path, "PUT", body.toString());
-            assertEquals(400, rejected.statusCode(), rejected.body());
-            assertEquals(restored, store.read().config().categoryZones().getFirst());
-            selection.getAsJsonObject("position").addProperty("x", 6);
-            body.add(key, gson.toJsonTree(List.of(selection)));
-            updated = fixture.send(path, "PUT", body.toString());
-            assertEquals(200, updated.statusCode(), updated.body());
-            assertEquals(body.get(key), object(fixture.send(path, "GET", null)).get(key));
-            var reopened = new ConfigStore(file).read().config().categoryZones().getFirst();
-            for (var mode : List.of("confirm", "refresh", "rescan")) {
-                var preview = new JsonObject();
-                preview.add("area", body.get("overallArea"));
-                preview.add("categoryOptions", gson.toJsonTree(reopened.categoryOptions()));
-                preview.add("rescan".equals(mode) ? "previousScan" : "scan", gson.toJsonTree(reopened.scan()));
-                if ("refresh".equals(mode)) preview.addProperty("refreshMarkers", true);
-                preview.add(key, body.get(key));
-                var reply = fixture.send("/v1/category-zones/scan", "POST", preview.toString());
-                assertEquals(200, reply.statusCode(), reply.body());
-                var items = object(reply).getAsJsonObject("supportBlockSelection").getAsJsonArray("items");
-                var selected = items.asList().stream().map(JsonElement::getAsJsonObject)
-                        .filter(item -> item.get("itemId").getAsString().equals("minecraft:stone"))
-                        .findFirst().orElseThrow();
-                assertFalse(selected.get("stale").getAsBoolean());
-                assertEquals(selection.get("position"), selected.get("selectedPosition"));
-                assertEquals(reopened, store.read().config().categoryZones().getFirst());
-            }
-            var actual = dev.stowling.client.automation.MinecraftCategoryZoneResolverTest.resolveObserved(
-                    reopened, world, null);
-            assertEquals(List.of(new BlockPosition(6, 64, 1)), actual.categories().get("minecraft:stone").stream()
-                    .map(dev.stowling.automation.ContainerTarget::position).toList());
-            assertEquals(actual.categories().get("minecraft:dirt"), actual.categories().get("minecraft:iron_ingot"));
-            body.add("revision", object(updated).get("revision"));
-            body.add(key, new JsonArray());
-            updated = fixture.send(path, "PUT", body.toString());
-            assertEquals(200, updated.statusCode(), updated.body());
-            assertTrue(store.read().config().categoryZones().getFirst().supportBlockAssignments().isEmpty());
-        }
-    }
-
-    @Test
-    void supportQueryUsesOneReadWithoutSavingAndKeepsTheUnloadedSelection() throws Exception {
-        var store = new ConfigStore(directory.resolve("query.json"));
-        var start = store.loadOrReset();
-        var world = dev.stowling.v2.scan.CategoryScanEngineTest.world(-1, -1);
-        var options = dev.stowling.v2.scan.CategoryScanEngineTest.OPTIONS;
-        var scan = dev.stowling.v2.scan.CategoryScanEngine.preview(world, options).scan();
-        var reads = new java.util.concurrent.atomic.AtomicInteger();
-        var service = new V2ControlServiceImpl(store, new TaskRunManager(new FailedNavigation()), List::of)
-                .withCategoryScanner(area -> {
-                    if (reads.incrementAndGet() > 1) throw new IllegalArgumentException("选区未加载：区块 3,4");
-                    return world;
-                });
-        var body = new Gson().toJson(Map.of("scan", scan, "area", world.area(),
-                "supportSelectionOnly", true, "supportBlockIds", List.of("minecraft:stone"),
-                "supportBlockAssignments", List.of(new dev.stowling.v2.model.SupportBlockAssignment(
-                        "minecraft:stone", world.dimension(), new dev.stowling.domain.BlockPosition(3, 64, 3)))));
-        try (var fixture = new Fixture(service)) {
-            for (int i = 1; i <= 2; i++) {
-                var response = fixture.send("/v1/category-zones/scan", "POST", body);
-                assertEquals(200, response.statusCode(), response.body());
-                var view = object(response).getAsJsonObject("supportBlockSelection");
-                var item = view.getAsJsonArray("items").get(0).getAsJsonObject();
-                assertEquals(i, reads.get());
-                assertEquals(i == 2, item.get("stale").getAsBoolean());
-                assertEquals(3, item.getAsJsonObject("selectedPosition").get("x").getAsInt());
-                if (i == 2) assertTrue(item.get("problem").getAsString().contains("区块 3,4"));
-                assertEquals(start.revision(), store.read().revision());
-            }
-        }
-    }
-
-    private static JsonArray scanBindings(JsonArray templates) {
-        var bindings = new JsonArray();
-        for (var raw : templates) {
-            var template = raw.getAsJsonObject();
-            var binding = new JsonObject();
-            binding.addProperty("ruleId", "DIRECT_BLOCK_ID");
-            binding.add("name", template.get("name"));
-            for (String prefix : List.of("marker", "storage")) {
-                for (String corner : List.of("First", "Second")) {
-                    for (String axis : List.of("X", "Y", "Z")) {
-                        binding.add(prefix + corner + axis, template.getAsJsonObject(prefix + "Area")
-                                .get(corner.toLowerCase() + axis));
-                    }
-                }
-            }
-            bindings.add(binding);
-        }
-        return bindings;
-    }
-
-    @Test
-    void legacyBoxGroupOpensAndRescansWithoutWritingAnInventedQuota() throws Exception {
-        var file = directory.resolve("box-group.json");
-        var store = new ConfigStore(file);
-        var world = dev.stowling.v2.scan.CategoryScanEngineTest.world(-1, -1);
-        var options = dev.stowling.v2.scan.CategoryScanEngineTest.OPTIONS;
-        var scan = dev.stowling.v2.scan.CategoryScanEngine.preview(world, options).scan();
-        var first = scan.templates().getFirst();
-        var box = new dev.stowling.v2.model.CategoryZoneOptions("selection", "marker", "box",
-                "inside-box", "", false, "");
-        var special = new CategoryBindingDefinition(first.id(), first.markerArea(), first.storageArea(),
-                first.ruleId(), List.of(), List.of(), null, null, false, "只存盒", true, box);
-        var checked = dev.stowling.v2.scan.CategoryScanEngine.evaluate(world,
-                scan.withTemplates(List.of(special)), options);
-        var zone = new CategoryZoneDefinition(UUID.randomUUID(), "Old", checked.bindings(),
-                null, options, world.area(), checked.scan());
-        store.save(store.loadOrReset().revision(), new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION,
-                List.of(), List.of(), List.of(), List.of(zone)));
-        var before = Files.readString(file);
-        var service = new V2ControlServiceImpl(store, new TaskRunManager(new FailedNavigation()), List::of)
-                .withCategoryScanner(area -> world);
-        try (var fixture = new Fixture(service)) {
-            var directory = object(fixture.send("/v1/coordinate-resources", "GET", null,
-                    "X-Stowling-View", "zone:" + zone.id()));
-            var detail = directory.getAsJsonArray("categoryZones").get(0).getAsJsonObject();
-            var request = V2Json.gson().toJson(Map.of("area", world.area(), "categoryOptions", options,
-                    "previousScan", detail.get("scan")));
-            var response = fixture.send("/v1/category-zones/scan", "POST", request);
-            assertEquals(200, response.statusCode(), response.body());
-            for (var view : List.of(detail, object(response))) {
-                var group = view.getAsJsonObject("scan").getAsJsonArray("templates").get(0).getAsJsonObject();
-                assertTrue(group.get("optionsEnabled").getAsBoolean());
-                assertEquals("只存盒", group.get("name").getAsString());
-                assertFalse(group.getAsJsonObject("categoryOptions").has("bulkStacks"));
-                var binding = view.getAsJsonArray("bindings").get(0).getAsJsonObject();
-                assertFalse(binding.getAsJsonObject("categoryOptions").has("bulkStacks"));
-                assertEquals("BOX_ONLY", binding.getAsJsonObject("storagePolicy").get("mode").getAsString());
-            }
-            assertEquals(before, Files.readString(file));
-            assertNull(store.read().config().categoryZones().getFirst().scan().templates()
-                    .getFirst().categoryOptions().bulkStacks());
-        }
-    }
-
-    @Test
-    void markerUpdatesPreserveTheResourceModeAndOnlyExplicitSavesReverify() throws Exception {
-        var file = directory.resolve("refresh-scan.json");
-        var store = new ConfigStore(file);
-        store.loadOrReset();
-        var baseWorld = dev.stowling.v2.scan.CategoryScanEngineTest.displayedChestWorld();
-        var observed = new java.util.concurrent.atomic.AtomicReference<>(
-                dev.stowling.v2.scan.CategoryScanEngineTest.world(2, -1));
-        var reads = new java.util.concurrent.atomic.AtomicInteger();
-        var service = new V2ControlServiceImpl(store, new TaskRunManager(new FailedNavigation()), List::of)
-                .withCategoryScanner(area -> {
-                    reads.incrementAndGet();
-                    return area.equals(baseWorld.area()) ? baseWorld : observed.get();
-                });
-        var request = new JsonObject();
-        request.add("area", V2Json.gson().toJsonTree(observed.get().area()));
-        request.add("categoryOptions", V2Json.gson().toJsonTree(dev.stowling.v2.scan.CategoryScanEngineTest.OPTIONS));
-        String zones = "/v1/category-zones";
-        String endpoint = zones + "/scan";
-        try (var fixture = new Fixture(service)) {
-            var preview = object(fixture.send(endpoint, "POST", request.toString()));
-            var initial = preview.getAsJsonObject("scan");
-            assertTrue(preview.get("stationPreservation").isJsonNull());
-            assertEquals(9, preview.getAsJsonArray("bindings").size());
-            assertTrue(initial.getAsJsonArray("unassignedStations").isEmpty());
-            assertFalse(initial.has("preserveStationsOnRescan"));
-            assertEquals("manual", initial.get("markerRefreshMode").getAsString());
-            assertFalse(initial.has("refreshMarkersWithTemplate"));
-            initial.remove("markerRefreshMode");
-            request.add("previousScan", initial);
-            int before = reads.get();
-            initial.addProperty("preserveStationsOnRescan", false);
-            assertEquals(400, fixture.send(endpoint, "POST", request.toString()).statusCode());
-            initial.remove("preserveStationsOnRescan");
-            request.add("scan", initial);
-            assertEquals(400, fixture.send(endpoint, "POST", request.toString()).statusCode());
-            assertEquals(before, reads.get());
-            request.remove("previousScan");
-            request.addProperty("refreshMarkers", true);
-            initial.addProperty("refreshMarkersWithTemplate", true);
-            assertEquals(400, fixture.send(endpoint, "POST", request.toString()).statusCode());
-            initial.remove("refreshMarkersWithTemplate");
-            initial.addProperty("markerRefreshMode", "sometimes");
-            assertEquals(400, fixture.send(endpoint, "POST", request.toString()).statusCode());
-            assertEquals(before, reads.get());
-            initial.add("markerRefreshMode", com.google.gson.JsonNull.INSTANCE);
-            var baseline = object(fixture.send(endpoint, "POST", request.toString()));
-            assertTrue(baseline.get("refreshSummary").isJsonObject());
-            assertEquals("manual", baseline.getAsJsonObject("scan").get("markerRefreshMode").getAsString());
-
-            var baseRequest = new JsonObject();
-            baseRequest.add("area", V2Json.gson().toJsonTree(baseWorld.area()));
-            baseRequest.add("categoryOptions", request.get("categoryOptions"));
-            var basePreview = fixture.send(endpoint, "POST", baseRequest.toString());
-            assertEquals(200, basePreview.statusCode(), basePreview.body());
-            var baseScan = object(basePreview).getAsJsonObject("scan");
-            var baseBody = new JsonObject();
-            baseBody.add("overallArea", baseRequest.get("area"));
-            baseBody.add("categoryOptions", baseRequest.get("categoryOptions"));
-            baseBody.add("bindings", scanBindings(baseScan.getAsJsonArray("templates")));
-            baseBody.add("scan", baseScan);
-            baseBody.addProperty("name", "Baseline");
-            var baseCreated = fixture.send(zones, "POST", baseBody.toString());
-            assertEquals(201, baseCreated.statusCode(), baseCreated.body());
-            var baseZone = object(baseCreated).getAsJsonArray("categoryZones").get(0).getAsJsonObject();
-            var body = new JsonObject();
-            body.add("overallArea", request.get("area"));
-            body.add("categoryOptions", request.get("categoryOptions"));
-            body.add("bindings", scanBindings(initial.getAsJsonArray("templates")));
-            body.add("scan", initial);
-            body.addProperty("name", "Refresh");
-            initial.addProperty("markerRefreshMode", "before-task");
-            var created = fixture.send(zones, "POST", body.toString());
-            assertEquals(201, created.statusCode(), created.body());
-            var zone = object(created).getAsJsonArray("categoryZones").get(1).getAsJsonObject();
-            var savedScan = zone.getAsJsonObject("scan");
-            observed.set(dev.stowling.v2.scan.CategoryScanEngineTest.world(-1, -1));
-            request.add("scan", savedScan);
-            var refreshed = object(fixture.send(endpoint, "POST", request.toString()));
-            assertEquals("before-task", refreshed.getAsJsonObject("scan").get("markerRefreshMode").getAsString());
-            assertEquals(10, refreshed.getAsJsonArray("bindings").size());
-            assertEquals(1, refreshed.getAsJsonObject("refreshSummary").get("recoveredGroups").getAsInt());
-            assertTrue(refreshed.get("stationPreservation").isJsonNull());
-
-            var rescan = request.deepCopy();
-            rescan.remove("refreshMarkers");
-            rescan.add("previousScan", rescan.remove("scan"));
-            var previous = rescan.getAsJsonObject("previousScan");
-            var withoutStations = object(fixture.send(endpoint, "POST", rescan.toString()));
-            assertEquals(JsonParser.parseString("""
-                    {"matchedGroups":0,"preservedStations":0,"unassignedStations":0,"skippedReason":null}
-                    """), withoutStations.get("stationPreservation"));
-            assertEquals("before-task", withoutStations.getAsJsonObject("scan").get("markerRefreshMode").getAsString());
-            var group = previous.getAsJsonArray("templates").get(0).getAsJsonObject();
-            group.add("standingPlan", JsonParser.parseString("""
-                    {"enabled":true,"points":[{"position":{"x":0,"y":64,"z":3},"standingId":"shared"}]}
-                    """));
-            var retained = object(fixture.send(endpoint, "POST", rescan.toString()));
-            assertEquals(1, retained.getAsJsonObject("stationPreservation").get("matchedGroups").getAsInt());
-            assertEquals(1, retained.getAsJsonObject("stationPreservation").get("preservedStations").getAsInt());
-            var retainedPoint = retained.getAsJsonObject("scan").getAsJsonArray("templates").get(0)
-                    .getAsJsonObject().getAsJsonObject("standingPlan").getAsJsonArray("points").get(0).getAsJsonObject();
-            assertEquals("shared", retainedPoint.get("standingId").getAsString());
-            assertEquals("before-task", retained.getAsJsonObject("scan").get("markerRefreshMode").getAsString());
-            assertTrue(retained.get("refreshSummary").isJsonNull());
-
-            var oldStorage = group.getAsJsonObject("storageArea");
-            oldStorage.add("secondZ", oldStorage.get("firstZ"));
-            var released = object(fixture.send(endpoint, "POST", rescan.toString()));
-            assertEquals(JsonParser.parseString("""
-                    {"matchedGroups":0,"preservedStations":0,"unassignedStations":1,"skippedReason":null}
-                    """), released.get("stationPreservation"));
-            assertEquals(JsonParser.parseString("""
-                    [{"standingId":"shared","position":{"x":0,"y":64,"z":3}}]
-                    """), released.getAsJsonObject("scan").get("unassignedStations"));
-
-            body.add("revision", object(created).get("revision"));
-            body.add("scan", refreshed.get("scan"));
-            body.addProperty("reverifyScanOnSave", false);
-            before = reads.get();
-            String url = zones + "/" + zone.get("id").getAsString();
-            var ordinary = fixture.send(url, "PUT", body.toString());
-            assertEquals(200, ordinary.statusCode(), ordinary.body());
-            assertEquals(before, reads.get());
-            assertEquals(9, new ConfigStore(file).read().config().categoryZones().get(1).bindings().size());
-
-            body.add("revision", object(ordinary).get("revision"));
-            body.addProperty("reverifyScanOnSave", true);
-            var verified = fixture.send(url, "PUT", body.toString());
-            assertEquals(200, verified.statusCode(), verified.body());
-            assertEquals(before + 1, reads.get());
-            var reopened = new ConfigStore(file).read().config().categoryZones().get(1);
-            assertEquals(10, reopened.bindings().size());
-            assertEquals("before-task", reopened.scan().markerRefreshMode());
-            assertTrue(reopened.scan().slices().get(2).reason().isEmpty());
-            baseBody.add("revision", object(verified).get("revision"));
-            baseBody.add("scan", baseZone.get("scan"));
-            baseBody.addProperty("reverifyScanOnSave", true);
-            var manual = fixture.send(zones + "/" + baseZone.get("id").getAsString(), "PUT", baseBody.toString());
-            assertEquals(200, manual.statusCode(), manual.body());
-            assertEquals(before + 2, reads.get());
-            assertEquals(10, new ConfigStore(file).read().config().categoryZones().getFirst().bindings().size());
-        }
-    }
-
-    @Test
-    void scanPreviewConfirmSaveReloadAndTaskReadShareSlotRules() throws Exception {
-        var file = directory.resolve("role-zone.json");
-        var store = new ConfigStore(file);
-        store.loadOrReset();
-        var world = dev.stowling.v2.scan.CategoryScanEngineTest.roleWorld();
-        var reads = new java.util.concurrent.atomic.AtomicInteger();
-        var service = new V2ControlServiceImpl(store, new TaskRunManager(new FailedNavigation()), List::of)
-                .withCategoryScanner(area -> { reads.incrementAndGet(); return world; });
-        var options = new JsonObject();
-        var payload = new JsonObject();
-        payload.add("area", new Gson().toJsonTree(world.area()));
-        payload.add("categoryOptions", options);
-        String endpoint = "/v1/category-zones";
-        try (var fixture = new Fixture(service)) {
-            var preview = fixture.send(endpoint + "/scan", "POST", payload.toString());
-            assertEquals(200, preview.statusCode(), preview.body());
-            var detected = object(preview).getAsJsonArray("detectedSupportBlockIds");
-            assertEquals(List.of("minecraft:calcite"), detected.asList().stream().map(JsonElement::getAsString).toList());
-            options.addProperty("ignoreSupportBlock", true);
-            options.addProperty("supportBlock", detected.get(0).getAsString());
-            var scan = object(preview).getAsJsonObject("scan");
-            var templates = scan.getAsJsonArray("templates");
-            templates.get(0).getAsJsonObject().add("categoryOptions", options.deepCopy());
-            payload.add("scan", scan);
-            var checked = fixture.send(endpoint + "/scan", "POST", payload.toString());
-            assertEquals(200, checked.statusCode(), checked.body());
-            assertTrue(object(checked).getAsJsonArray("detectedSupportBlockIds").isEmpty());
-            scan = object(checked).getAsJsonObject("scan");
-            var bindings = scanBindings(scan.getAsJsonArray("templates"));
-            var groupOptions = options.deepCopy();
-            groupOptions.addProperty("ignoreMarkerPositions", true);
-            groupOptions.add("ignoredMarkerPositions", JsonParser.parseString("[{\"x\":3,\"y\":2,\"z\":5}]"));
-            groupOptions.addProperty("multiItemBindingsEnabled", true);
-            groupOptions.add("multiItemBindings", JsonParser.parseString("""
-                    [{"targetType":"marker-id","markerId":"minecraft:calcite","itemIds":"minecraft:diamond"}]
-                    """));
-            bindings.get(0).getAsJsonObject().add("categoryOptions", groupOptions);
-            bindings.get(0).getAsJsonObject().addProperty("optionsEnabled", true);
-            payload.add("overallArea", payload.remove("area"));
-            payload.add("scan", scan);
-            payload.add("bindings", bindings);
-            payload.addProperty("name", "Role scan");
-            var created = fixture.send(endpoint, "POST", payload.toString());
-            assertEquals(201, created.statusCode(), created.body());
-            var saved = new ConfigStore(file).read().config().categoryZones().getFirst();
-            assertFalse(object(created).toString().contains("scanRoleSlotRecognition"));
-            assertEquals(options.get("supportBlock").getAsString(), saved.categoryOptions().supportBlock());
-            assertEquals(3, saved.scan().facilities().size());
-            var task = dev.stowling.client.automation.MinecraftCategoryZoneResolverTest.resolveObserved(
-                    saved, world, java.util.Set.of(dev.stowling.v2.category.CategoryMarkerSource.ITEM_FRAME));
-            assertEquals(List.of(new BlockPosition(1, 1, 1)), task.categories().get("minecraft:calcite")
-                    .stream().map(dev.stowling.automation.ContainerTarget::position).toList());
-
-            assertFalse(task.categories().containsKey("minecraft:poppy"));
-            assertEquals(task.categories().get("minecraft:calcite"), task.categories().get("minecraft:diamond"));
-            String path = endpoint + "/" + saved.id();
-            payload.add("revision", object(created).get("revision"));
-            scan = object(created).getAsJsonArray("categoryZones").get(0).getAsJsonObject().getAsJsonObject("scan");
-            payload.add("scan", scan);
-            bindings.get(0).getAsJsonObject().addProperty("name", "Renamed");
-            bindings.get(0).getAsJsonObject().add("standingPlan", JsonParser.parseString("""
-                    {"enabled":true,"points":[{"position":{"x":3,"y":2,"z":0},"subregionsEnabled":true,
-                    "markerArea":{"firstX":3,"firstY":2,"firstZ":0,"secondX":3,"secondY":2,"secondZ":0},
-                    "storageArea":{"firstX":1,"firstY":1,"firstZ":0,"secondX":2,"secondY":1,"secondZ":0}}]}
-                    """));
-            scan.add("canvasSize", JsonParser.parseString("{\"columns\":15,\"rows\":8}"));
-            options.addProperty("storageMethod", "box");
-            var reused = fixture.send(path, "PUT", payload.toString());
-            assertEquals(200, reused.statusCode(), reused.body());
-            assertEquals(3, reads.get());
-            var withStance = new ConfigStore(file).read().config().categoryZones().getFirst();
-            var placed = dev.stowling.client.automation.MinecraftCategoryZoneResolverTest.resolveObserved(
-                    withStance, world, null);
-            assertTrue(placed.succeeded(), placed.message());
-            assertFalse(placed.categories().containsKey("minecraft:stone"));
-            assertEquals(new AreaBounds(3, 3, 1, 3, 3, 1),
-                    placed.categories().get("minecraft:diamond").getFirst().standingArea());
-            payload.add("revision", object(reused).get("revision"));
-            var optional = scan.getAsJsonArray("facilities").asList().stream().map(JsonElement::getAsJsonObject)
-                    .filter(f -> !f.get("required").getAsBoolean()).findFirst().orElseThrow();
-            optional.addProperty("required", true);
-            var reread = fixture.send(path, "PUT", payload.toString());
-            assertEquals(200, reread.statusCode(), reread.body());
-            assertEquals(4, reads.get());
-            payload.add("revision", object(reread).get("revision"));
-            options.addProperty("scanRoleSlotRecognition", false);
-            var invalidUpdate = fixture.send(path, "PUT", payload.toString());
-            assertEquals(400, invalidUpdate.statusCode());
-            assertTrue(invalidUpdate.body().contains("未知字段"), invalidUpdate.body());
-            payload.remove("revision");
-            var invalidCreate = fixture.send(endpoint, "POST", payload.toString());
-            assertEquals(400, invalidCreate.statusCode());
-            assertTrue(invalidCreate.body().contains("未知字段"), invalidCreate.body());
-            assertEquals(4, reads.get());
-        }
-    }
-
-    @Test
     void savesMergedClassificationBaselineThroughApi() throws Exception {
         Path file = directory.resolve("unstackable-zone.json");
         var store = new ConfigStore(file);
@@ -920,8 +256,7 @@ class V2ControlServerTest {
         var overflow = new RegionDefinition(UUID.randomUUID(), "Overflow", 110, 64, 0, 111, 64, 0);
         store.save(store.loadOrReset().revision(), new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION,
                 List.of(), List.of(), List.of(source, overflow), List.of()));
-        var runs = new TaskRunManager(new FailedNavigation());
-        var service = new V2ControlServiceImpl(store, runs, List::of);
+        var service = new V2ControlServiceImpl(store, List::of);
         try (var fixture = new Fixture(service)) {
             var payload = JsonParser.parseString(categoryZone("Equipment")).getAsJsonObject();
             var options = new JsonObject();
@@ -996,18 +331,9 @@ class V2ControlServerTest {
             }
             var revision = new JsonObject();
             revision.add("revision", object(updated).get("revision"));
-            for (boolean stopByRun : List.of(false, true)) {
-                assertEquals(200, fixture.send(taskPath + "/start", "POST", revision.toString()).statusCode());
-                var active = runs.status().orElseThrow();
-                assertEquals(item.get("id").getAsString(), active.taskId().toString());
-                var stopped = stopByRun
-                        ? fixture.send("/v1/task-runs/" + active.runId() + "/cancel", "POST", null)
-                        : fixture.send(taskPath + "/stop", "POST", revision.toString());
-                assertEquals(200, stopped.statusCode());
-                runs.tick();
-                assertEquals(dev.stowling.v2.runtime.TaskRunState.CANCELLED, runs.runs().stream()
-                        .filter(run -> run.runId().equals(active.runId())).findFirst().orElseThrow().state());
-            }
+            var rejected = fixture.send(taskPath + "/start", "POST", revision.toString());
+            assertEquals(409, rejected.statusCode());
+            assertTrue(rejected.body().contains("尚未接入"));
             var reopened = new ConfigStore(file).read().config();
             assertTrue(reopened.autoClassifyTasks().getFirst().sourceBoxPreprocessingEnabled());
             assertEquals(List.of("CLASSIFY_ITEMS"),
@@ -1057,7 +383,7 @@ class V2ControlServerTest {
                 .editFolder(folder, "补给").move("warehouse:" + warehouse, folder);
         var saved = store.save(store.loadOrReset().revision(), new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION,
                 List.of(point), List.of(), List.of(region), List.of(zone)).withCoordinateCatalog(catalog));
-        var service = new V2ControlServiceImpl(store, new TaskRunManager(new FailedNavigation()), List::of);
+        var service = new V2ControlServiceImpl(store, List::of);
         try (var fixture = new Fixture(service)) {
             String path = "/v1/auto-eat-tasks";
             var payload = new JsonObject();
@@ -1430,8 +756,7 @@ class V2ControlServerTest {
     void validatesSchematicUploads() throws Exception {
         var store = new ConfigStore(directory.resolve("material-collection.json"));
         store.loadOrReset();
-        var service = new V2ControlServiceImpl(store, new TaskRunManager(new FailedNavigation()),
-                List::of);
+        var service = new V2ControlServiceImpl(store, List::of);
         try (Fixture fixture = new Fixture(service)) {
             String path = "/v1/schematic-materials";
             assertEquals(405, fixture.send(path, "GET", null).statusCode());
@@ -1446,7 +771,6 @@ class V2ControlServerTest {
         store.save(store.loadOrReset().revision(), new AppConfig(
                 AppConfig.CURRENT_SCHEMA_VERSION, List.of(), List.of(), List.of(region),
                 List.of()));
-        var runs = new TaskRunManager(new FailedNavigation());
         String target = "region:" + region.id();
         String requirements = new Gson().toJson(Map.of("minecraft:glass", 65));
         String body = new Gson().toJson(Map.of(
@@ -1458,7 +782,7 @@ class V2ControlServerTest {
                                 "skipWaterBuckets", "false", "skipLava", "false",
                                 "collectShulkerBoxes", "false", "collectMinecarts", "true"))),
                 "cleanupPolicy", Map.of("destinationRef", target, "resumeMode", "CONTINUE")));
-        try (Fixture fixture = new Fixture(new V2ControlServiceImpl(store, runs, List::of))) {
+        try (Fixture fixture = new Fixture(new V2ControlServiceImpl(store, List::of))) {
             var response = fixture.send("/v1/tasks", "POST", body);
             assertEquals(201, response.statusCode());
             var task = store.read().config().tasks().getFirst();
@@ -1536,9 +860,9 @@ class V2ControlServerTest {
         var second = new AreaBounds(2, 64, 0, 2, 64, 0);
         var bindings = List.of(
                 new CategoryBindingDefinition(UUID.randomUUID(), first, first,
-                        UnstackableCategoryRule.ID),
+                        CategoryRuleRegistry.UNSTACKABLE),
                 new CategoryBindingDefinition(UUID.randomUUID(), second, second,
-                        UnstackableCategoryRule.ID)
+                        CategoryRuleRegistry.UNSTACKABLE)
         );
         var zone = new CategoryZoneDefinition(UUID.randomUUID(), "Tools", bindings);
         var saved = new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION, List.of(),
@@ -1550,7 +874,7 @@ class V2ControlServerTest {
         assertTrue(configuration.issues().isEmpty());
         assertEquals(original, Files.readString(path));
         var service = new V2ControlServiceImpl(
-                configuration.configs(), new TaskRunManager(new FailedNavigation()), List::of);
+                configuration.configs(), List::of);
         try (Fixture fixture = new Fixture(service)) {
             var status = object(fixture.send("/v1/status", "GET", null));
             assertEquals("IDLE", status.get("state").getAsString());
@@ -1608,7 +932,7 @@ class V2ControlServerTest {
         cleanup.addProperty("packingPositionRef", "coordinate:" + UUID.randomUUID());
         cleanup.addProperty("yieldMode", "STAGE");
         body.add("cleanupPolicy", cleanup);
-        var service = new V2ControlServiceImpl(store, new TaskRunManager(new FailedNavigation()), List::of);
+        var service = new V2ControlServiceImpl(store, List::of);
         try (var fixture = new Fixture(service)) {
             var created = fixture.send("/v1/auto-classify-tasks", "POST", body.toString());
             assertEquals(201, created.statusCode(), created.body());
@@ -1660,7 +984,7 @@ class V2ControlServerTest {
         var config = splitRemainderConfig(store);
         var body = splitRemainderRequest(config);
         var policy = body.getAsJsonObject("remainderPolicy");
-        var service = new V2ControlServiceImpl(store, new TaskRunManager(new FailedNavigation()), List::of);
+        var service = new V2ControlServiceImpl(store, List::of);
         try (var fixture = new Fixture(service)) {
             String endpoint = "/v1/auto-classify-tasks";
             String valid = "coordinate:" + config.coordinates().getFirst().id();
@@ -1697,7 +1021,7 @@ class V2ControlServerTest {
         policy.addProperty("overflowEnabled", true);
         policy.addProperty("overflowDestinationRef", b);
         policy.addProperty("overflowPackingEnabled", true);
-        var service = new V2ControlServiceImpl(store, new TaskRunManager(new FailedNavigation()), List::of);
+        var service = new V2ControlServiceImpl(store, List::of);
         try (var fixture = new Fixture(service)) {
             String endpoint = "/v1/auto-classify-tasks";
             var created = fixture.send(endpoint, "POST", body.toString());
@@ -1758,8 +1082,7 @@ class V2ControlServerTest {
         store.save(store.loadOrReset().revision(), new dev.stowling.v2.model.AppConfig(
                 dev.stowling.v2.model.AppConfig.CURRENT_SCHEMA_VERSION, List.of(point),
                 List.of(), List.of(region, robotRegion), List.of(zone)));
-        var service = new V2ControlServiceImpl(store, new TaskRunManager(new FailedNavigation()),
-                List::of);
+        var service = new V2ControlServiceImpl(store, List::of);
         String body = """
                 {"name":"Automatic","collectionEnabled":true,
                 "classificationEnabled":true,"detection":{"coordinateRef":"coordinate:%s",
@@ -1867,8 +1190,7 @@ class V2ControlServerTest {
     void autoEatSavingAndListeningUseSeparateRoutes() throws Exception {
         var store = new ConfigStore(directory.resolve("auto-eat-listening.json"));
         var revision = store.loadOrReset().revision();
-        var service = new V2ControlServiceImpl(store, new TaskRunManager(new FailedNavigation()),
-                List::of);
+        var service = new V2ControlServiceImpl(store, List::of);
         String body = """
                 {"revision":"%s","name":"Meal","foodItemId":"minecraft:bread",
                 "foodLevelThreshold":18,"intervalSeconds":2}
@@ -1884,188 +1206,9 @@ class V2ControlServerTest {
             assertTrue(service.taskRuns().triggers().isEmpty());
 
             var started = fixture.send(path + "/start", "POST", start);
-            assertEquals(200, started.statusCode());
-            assertEquals(1, service.taskRuns().triggers().size());
-            assertEquals(409, fixture.send(path + "/stop", "POST", start).statusCode());
-            String newRevision = object(started).get("revision").getAsString();
-            String stop = new Gson().toJson(Map.of("revision", newRevision));
-            assertEquals(200, fixture.send(path + "/stop", "POST", stop).statusCode());
+            assertEquals(409, started.statusCode());
+            assertEquals(savedRevision, service.autoEatTasks().revision());
             assertTrue(service.taskRuns().triggers().isEmpty());
-        }
-    }
-
-    @Test
-    void diagnosticArchiveIsDownloadedAsOneZip() throws Exception {
-        var store = new ConfigStore(directory.resolve("diagnostics.json"));
-        store.loadOrReset();
-        var runs = new TaskRunManager(new FailedNavigation());
-        var logs = java.nio.file.Files.createDirectories(directory.resolve("logs"));
-        java.nio.file.Files.writeString(logs.resolve("stall-" + System.currentTimeMillis() + ".txt"),
-                "Stowling previous · 疑似卡死\n上次游戏的合成现场\n");
-        runs.diagnostics().enableArchive(logs, "alpha.test");
-        try (var fixture = new Fixture(new V2ControlServiceImpl(store, runs, List::of))) {
-            var request = HttpRequest.newBuilder(URI.create(fixture.base + "/v1/task-diagnostics/archive"))
-                    .GET().build();
-            var result = fixture.client.send(request, HttpResponse.BodyHandlers.ofByteArray());
-            assertEquals(200, result.statusCode());
-            assertEquals("application/zip", result.headers().firstValue("Content-Type").orElseThrow());
-            assertEquals("alpha.test", result.headers().firstValue("X-Stowling-Version").orElseThrow());
-            assertTrue(result.body().length < 500_000);
-            try (var zip = new java.util.zip.ZipInputStream(new java.io.ByteArrayInputStream(result.body()))) {
-                var entries = new java.util.HashMap<String, String>();
-                for (var entry = zip.getNextEntry(); entry != null; entry = zip.getNextEntry()) {
-                    entries.put(entry.getName(), new String(zip.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
-                }
-                assertTrue(entries.get("卡死现场-1.txt").contains("上次游戏的合成现场"));
-                assertTrue(entries.get("异常汇总.txt").contains("卡死现场-1.txt"));
-            }
-        } finally {
-            runs.diagnostics().closeArchive();
-        }
-    }
-
-    @Test
-    void detailedDiagnosticsValidateTheirReadCursor() throws Exception {
-        ConfigStore store = new ConfigStore(directory.resolve("diagnostics.json"));
-        store.loadOrReset();
-        TaskRunManager runs = new TaskRunManager(new FailedNavigation());
-        UUID owner = UUID.randomUUID();
-        runs.diagnostics().append(owner, "TASK", "2.2", "DEPOSIT", "WAIT", "confirm",
-                "planned=64; actual=0", 1200, false);
-        runs.diagnostics().append(owner, "TASK", "2.2", "DEPOSIT", "RESYNC", "reopen",
-                "target=1,2,3", 1300, false);
-        try (Fixture fixture = new Fixture(new V2ControlServiceImpl(store, runs, List::of))) {
-            var full = object(fixture.send("/v1/task-diagnostics", "GET", null));
-            assertEquals(2, full.getAsJsonArray("events").size());
-            var next = object(fixture.send("/v1/task-diagnostics/since/1", "GET", null));
-            assertEquals(1, next.getAsJsonArray("events").size());
-            assertEquals("RESYNC", next.getAsJsonArray("events").get(0).getAsJsonObject()
-                    .get("kind").getAsString());
-            runs.diagnostics().append(UUID.randomUUID(), "TASK", "1", "MOVE", "STATE", "run",
-                    "other-execution", 0, false);
-            String runPath = "/v1/task-diagnostics/run/" + owner;
-            var selected = object(fixture.send(runPath, "GET", null));
-            assertEquals(2, selected.getAsJsonArray("events").size());
-            assertEquals(owner.toString(), selected.getAsJsonArray("events").get(0)
-                    .getAsJsonObject().get("runId").getAsString());
-            assertEquals(400, fixture.send("/v1/task-diagnostics/run/invalid", "GET", null)
-                    .statusCode());
-            assertEquals(405, fixture.send(runPath, "POST", "{}").statusCode());
-            assertEquals(400, fixture.send("/v1/task-diagnostics/since/-1", "GET", null)
-                    .statusCode());
-            assertEquals(405, fixture.send("/v1/task-diagnostics", "POST", "{}")
-                    .statusCode());
-        }
-    }
-
-    @Test
-    void runConfigurationExportIncludesVersionAndCoordinateSnapshots()
-            throws Exception {
-        ConfigStore store = new ConfigStore(directory.resolve("export.json"));
-        store.loadOrReset();
-        var runs = new TaskRunManager(new FailedNavigation());
-        runs.configureDiagnostics(Map.of("stowling", "0.1.0-alpha.302", "minecraft", "26.2"),
-                () -> dev.stowling.v2.model.StorageAutomationSettings.DEFAULT);
-        var point = new dev.stowling.v2.model.CoordinatePoint(UUID.randomUUID(),
-                "Cache position", 5, -43, 32);
-        var task = new TaskDefinition(UUID.randomUUID(), "Exported task", List.of(TaskStep.action(
-                UUID.randomUUID(), "MOVE_TO_COORDINATE", Map.of("targetRef",
-                        "coordinate:" + point.id()))));
-        var run = runs.start(task, new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION,
-                List.of(point), List.of(task)), null);
-        try (Fixture fixture = new Fixture(new V2ControlServiceImpl(store, runs, List::of))) {
-            String path = "/v1/task-diagnostics/run/" + run.runId();
-            var response = object(fixture.send(path, "GET", null));
-            var context = response.getAsJsonObject("context");
-            assertEquals("0.1.0-alpha.302", context.getAsJsonObject("versions")
-                    .get("stowling").getAsString());
-            assertEquals(task.id().toString(), context.getAsJsonObject("task")
-                    .get("id").getAsString());
-            assertEquals(-43, context.getAsJsonArray("coordinates").get(0).getAsJsonObject()
-                    .get("y").getAsInt());
-            assertEquals(run.runId().toString(), context.getAsJsonObject("run")
-                    .get("runId").getAsString());
-            String otherPath = "/v1/task-diagnostics/run/" + UUID.randomUUID();
-            assertTrue(object(fixture.send(otherPath, "GET", null)).get("context").isJsonNull());
-        }
-    }
-    @Test
-    void backpackAllocationRejectsStaleOrRunningChanges()
-            throws Exception {
-        ConfigStore store = new ConfigStore(directory.resolve("backpack.json"));
-        store.loadOrReset();
-        var navigation = new FailedNavigation();
-        var base = TaskModuleRuntimeRegistry.unavailablePorts(navigation);
-        DroppedItemObserverPort drops = new DroppedItemObserverPort() {
-            @Override
-            public List<DroppedItem> observe(BlockPosition center, int radius) {
-                return List.of();
-            }
-
-            @Override
-            public List<DroppedItem> observe(RegionDefinition region) {
-                return List.of();
-            }
-
-            @Override
-            public Optional<dev.stowling.automation.PlayerInventorySnapshot> playerInventorySnapshot() {
-                return Optional.of(new dev.stowling.automation.InventorySlotFixture()
-                        .snapshot(Map.of("minecraft:stone", 64)));
-            }
-
-            @Override
-            public Optional<Map<String, Integer>> playerItemCounts() {
-                return Optional.of(Map.of("minecraft:stone", 64));
-            }
-
-            @Override
-            public String playerItemIcon(String model) {
-                return "minecraft:stone".equals(model) ? "data:image/png;base64,c3RvbmU=" : "";
-            }
-        };
-        var registry = new TaskModuleRuntimeRegistry(navigation, drops, base.containerRegions(),
-                base.containerTransfers(), base.containerWithdrawals(), base.containerInspections(),
-                base.categoryMarkerCache(), base.foodConsumption(), base.categoryZones(),
-                StandardTaskModuleFactories.create());
-        var runs = new TaskRunManager(navigation, registry);
-        runs.tick();
-        try (Fixture fixture = new Fixture(new V2ControlServiceImpl(store, runs, List::of))) {
-            for (String asset : List.of("/backpack.html", "/backpack.js", "/backpack-model.js")) {
-                assertEquals(200, fixture.send(asset, "GET", null).statusCode());
-            }
-            String iconPath = "/v1/player-inventory/icons/minecraft:stone";
-            assertEquals(405, fixture.send(iconPath, "PUT", null).statusCode());
-            HttpResponse<String> icon = fixture.send(iconPath, "GET", null);
-            assertEquals(200, icon.statusCode());
-            assertEquals("\"data:image/png;base64,c3RvbmU=\"", icon.body());
-            JsonObject view = object(fixture.send("/v1/player-inventory", "GET", null));
-            JsonObject allocation = new JsonObject();
-            allocation.addProperty("revision", view.get("revision").getAsString());
-            allocation.addProperty("slotIndex", 0);
-            allocation.addProperty("locked", true);
-            HttpResponse<String> saved = fixture.send("/v1/player-inventory", "PUT",
-                    allocation.toString());
-            assertEquals(200, saved.statusCode());
-            assertEquals(36, object(saved).getAsJsonArray("slots").size());
-            assertEquals(0, object(saved).getAsJsonArray("lockedSlots").get(0).getAsInt());
-            JsonObject item = object(saved).getAsJsonArray("items").get(0).getAsJsonObject();
-            assertEquals(64, item.get("protectedCount").getAsInt());
-            assertEquals(0, item.get("classificationCount").getAsInt());
-            assertEquals(409, fixture.send("/v1/player-inventory", "PUT",
-                    allocation.toString()).statusCode());
-            allocation.addProperty("revision", object(saved).get("revision").getAsString());
-            allocation.addProperty("slotIndex", -1);
-            assertEquals(400, fixture.send("/v1/player-inventory", "PUT",
-                    allocation.toString()).statusCode());
-            allocation.addProperty("slotIndex", 0);
-            allocation.addProperty("locked", "true");
-            assertEquals(400, fixture.send("/v1/player-inventory", "PUT",
-                    allocation.toString()).statusCode());
-            allocation.addProperty("locked", false);
-            runs.start(new TaskDefinition(UUID.randomUUID(), "Busy", List.of(TaskStep.action(
-                    UUID.randomUUID(), "SYNC_PLAYER_INVENTORY", Map.of()))), List.of());
-            assertEquals(409, fixture.send("/v1/player-inventory", "PUT",
-                    allocation.toString()).statusCode());
         }
     }
 
@@ -2127,8 +1270,7 @@ class V2ControlServerTest {
             throws Exception {
         var store = new ConfigStore(directory.resolve("mixed-refill-api.json"));
         store.loadOrReset();
-        var runs = new TaskRunManager(new FailedNavigation());
-        var service = new V2ControlServiceImpl(store, runs, List::of);
+        var service = new V2ControlServiceImpl(store, List::of);
         try (var fixture = new Fixture(service)) {
             JsonObject zonePayload = JsonParser.parseString(categoryZone("MixedZone"))
                     .getAsJsonObject();
@@ -2602,7 +1744,7 @@ class V2ControlServerTest {
     }
 
     @Test
-    void supportsTaskSchedulingFieldsAndRunPriorityOverride() throws Exception {
+    void storesTaskSettingsButRejectsRunPriorityOverride() throws Exception {
         try (Fixture fixture = fixture()) {
             JsonObject coordinates = object(fixture.send(
                     "/v1/coordinates",
@@ -2631,18 +1773,15 @@ class V2ControlServerTest {
 
             assertEquals("BACKGROUND", task.get("priority").getAsString());
             assertTrue(task.get("repeatWhenIdle").getAsBoolean());
-            JsonObject run = object(fixture.send(
-                    "/v1/tasks/" + task.get("id").getAsString() + "/runs",
-                    "POST",
-                    "{\"priority\":\"URGENT\"}"
-            ));
-            assertEquals("URGENT", run.get("priority").getAsString());
-            assertEquals("RUNNING", run.get("state").getAsString());
+            var rejected = fixture.send("/v1/tasks/" + task.get("id").getAsString() + "/runs",
+                    "POST", "{\"priority\":\"URGENT\"}");
+            assertEquals(409, rejected.statusCode());
+            assertTrue(rejected.body().contains("尚未接入"));
         }
     }
 
     @Test
-    void supportsIndependentTaskTriggersAndReturnsIdleStatus()
+    void storesTriggerWithoutArmingIt()
             throws Exception {
         try (Fixture fixture = fixture()) {
             JsonObject coordinates = object(fixture.send(
@@ -2699,11 +1838,7 @@ class V2ControlServerTest {
                     "GET",
                     null
             ));
-            JsonObject status = runs.getAsJsonArray("triggers")
-                    .get(0)
-                    .getAsJsonObject();
-            assertEquals("IDLE", status.get("state").getAsString());
-            assertEquals("Pickup", status.get("targetTaskName").getAsString());
+            assertTrue(runs.getAsJsonArray("triggers").isEmpty());
         }
     }
 
@@ -3226,7 +2361,7 @@ class V2ControlServerTest {
     }
 
     @Test
-    void exposesInterruptionRecoveryAndRejectsInvalidState() throws Exception {
+    void rejectsExecutionAndRecoveryWithoutRuntime() throws Exception {
         try (Fixture fixture = fixture()) {
             HttpResponse<String> created = fixture.send(
                     "/v1/tasks",
@@ -3243,41 +2378,11 @@ class V2ControlServerTest {
                     .getAsJsonObject()
                     .get("id")
                     .getAsString();
-            JsonObject run = object(fixture.send(
-                    "/v1/tasks/" + taskId + "/runs",
-                    "POST",
-                    "{}"
-            ));
-            String runId = run.get("runId").getAsString();
-
-            HttpResponse<String> retry = fixture.send(
-                    "/v1/task-runs/" + runId + "/retry-interruption",
-                    "POST",
-                    ""
-            );
-            HttpResponse<String> skip = fixture.send(
-                    "/v1/task-runs/" + runId + "/skip-interruption",
-                    "POST",
-                    ""
-            );
-
-            assertEquals(409, retry.statusCode());
-            assertEquals(409, skip.statusCode());
-            assertEquals(
-                    "invalid_state",
-                    object(retry).getAsJsonObject("error")
-                            .get("code")
-                            .getAsString()
-            );
-
-            String stopPath = "/v1/task-runs/" + runId + "/force-stop";
-            assertEquals(405, fixture.send(stopPath, "GET", null).statusCode());
-            assertEquals(400, fixture.send(stopPath, "POST", "{}").statusCode());
-            var stop = fixture.send(stopPath, "POST", null);
-            assertEquals(202, stop.statusCode());
-            assertTrue(object(stop).get("accepted").getAsBoolean());
-            assertEquals(404, fixture.send("/v1/task-runs/" + UUID.randomUUID() + "/force-stop",
-                    "POST", null).statusCode());
+            assertEquals(409, fixture.send("/v1/tasks/" + taskId + "/runs", "POST", "{}").statusCode());
+            for (String operation : List.of("retry-interruption", "skip-interruption", "force-stop")) {
+                String path = "/v1/task-runs/" + UUID.randomUUID() + "/" + operation;
+                assertEquals(404, fixture.send(path, "POST", null).statusCode());
+            }
         }
     }
 
@@ -3290,7 +2395,7 @@ class V2ControlServerTest {
             assertEquals(409, fixture.send(path, "GET", null).statusCode());
         }
         var store = new ConfigStore(directory.resolve("stowling.json"));
-        var service = new V2ControlServiceImpl(store, new TaskRunManager(new FailedNavigation()), List::of);
+        var service = new V2ControlServiceImpl(store, List::of);
         var server = V2ControlServer.loopback(service, 0);
         var reads = new java.util.concurrent.atomic.AtomicInteger();
         server.setLitematicaSelection(() -> {
@@ -3312,9 +2417,7 @@ class V2ControlServerTest {
         ConfigStore store = new ConfigStore(directory.resolve("stowling.json"));
         store.loadOrReset();
         V2ControlService service = new V2ControlServiceImpl(
-                store,
-                new TaskRunManager(new FailedNavigation()),
-                List::of
+                store, List::of
         );
         return new Fixture(V2ControlServer.loopback(service, 0));
     }
@@ -3427,27 +2530,6 @@ class V2ControlServerTest {
         @Override
         public void close() {
             server.close();
-        }
-    }
-
-    static final class FailedNavigation implements NavigationPort {
-        @Override
-        public NavigationStatus start(BlockPosition target) {
-            return NavigationStatus.FAILED;
-        }
-
-        @Override
-        public NavigationStatus status(BlockPosition target) {
-            return NavigationStatus.FAILED;
-        }
-
-        @Override
-        public void cancel() {
-        }
-
-        @Override
-        public StopOutcome requestStop() {
-            return StopOutcome.CLEAN;
         }
     }
 }

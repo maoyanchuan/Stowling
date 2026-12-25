@@ -74,7 +74,7 @@ public final class ItemIconService {
     }
 
     // The first caller generates outside the lock. Other callers can immediately join its future.
-    CompletableFuture<String> request(String model) {
+    public CompletableFuture<String> request(String model) {
         Identifier id = model == null ? null : Identifier.tryParse(model);
         if (id == null || id.getPath().isEmpty()) {
             return CompletableFuture.completedFuture("");

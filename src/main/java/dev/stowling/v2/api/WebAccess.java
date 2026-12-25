@@ -7,7 +7,6 @@ import dev.stowling.v2.control.V2ControlService;
 import dev.stowling.v2.model.ResourceReference;
 import dev.stowling.v2.model.TaskDefinition;
 import dev.stowling.v2.model.TaskStepKind;
-import dev.stowling.v2.runtime.TaskRunManager;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -29,15 +28,12 @@ import static dev.stowling.v2.api.WebPermissions.Module.STORAGE;
 final class WebAccess {
     private final WebPermissions grants;
     private final V2ControlService service;
-    private final TaskRunManager taskRuns;
     private Map<UUID, WebPermissions.Module> specialTasks;
-    private final Map<UUID, Set<UUID>> relatedRuns = new HashMap<>();
     private final Set<UUID> listening = new HashSet<>();
 
-    WebAccess(WebPermissions grants, V2ControlService service, TaskRunManager taskRuns) {
+    WebAccess(WebPermissions grants, V2ControlService service) {
         this.grants = grants;
         this.service = service;
-        this.taskRuns = taskRuns;
     }
 
     static RequestFailure forbidden() {
@@ -134,7 +130,6 @@ final class WebAccess {
                     .filter(java.util.Objects::nonNull).map(ref -> ResourceReference.parse(ref).uuid()).forEach(owned::add);
             for (UUID id : owned) {
                 specialTasks.put(id, AUTO_CLASSIFY);
-                relatedRuns.put(id, owned);
                 if (task.enabled()) listening.add(id);
             }
         }
@@ -186,9 +181,7 @@ final class WebAccess {
 
     private void protectRunning(UUID id) {
         loadSpecialTasks();
-        Set<UUID> ids = relatedRuns.getOrDefault(id, Set.of(id));
-        boolean active = ids.stream().anyMatch(taskRuns::hasPendingTask);
-        if (active || listening.contains(id) || service.tasks().enabledSchedules().contains(id)) {
+        if (listening.contains(id) || service.tasks().enabledSchedules().contains(id)) {
             throw new RequestFailure(403, "running_task_protected", "任务正在运行或已启用监听，请联系管理员");
         }
     }

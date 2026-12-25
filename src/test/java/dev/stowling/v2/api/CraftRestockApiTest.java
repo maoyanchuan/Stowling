@@ -5,7 +5,6 @@ import com.google.gson.JsonParser;
 import dev.stowling.v2.config.ConfigStore;
 import dev.stowling.v2.control.V2ControlServiceImpl;
 import dev.stowling.v2.model.*;
-import dev.stowling.v2.runtime.TaskRunManager;
 import java.net.InetSocketAddress;
 import java.nio.file.Path;
 import java.util.List;
@@ -25,7 +24,6 @@ class CraftRestockApiTest {
     final String coordinateRef = "coordinate:" + point.id();
     final String regionRef = "region:" + region.id();
     final String warehouseRef = "warehouse:" + UUID.randomUUID();
-    final TaskRunManager runs = new TaskRunManager(new V2ControlServerTest.FailedNavigation());
     ConfigStore store;
     V2ControlServiceImpl service;
 
@@ -41,7 +39,7 @@ class CraftRestockApiTest {
         var config = new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION, List.of(point), List.of(),
                 List.of(region), List.of(first, second)).withCoordinateCatalog(catalog);
         store.save(store.loadOrReset().revision(), config);
-        service = new V2ControlServiceImpl(store, runs, List::of);
+        service = new V2ControlServiceImpl(store, List::of);
     }
 
     private JsonObject request() {
@@ -282,7 +280,7 @@ class CraftRestockApiTest {
         }
     }
 
-    @Test void schedulesManualQueueCancellationAndUnavailableStorageUseGenericRoutes() throws Exception {
+    @Test void scheduledAndManualStartsAreRejectedWithoutChangingConfiguration() throws Exception {
         try (var http = server()) {
             var body = request();
             body.add("schedule", JsonParser.parseString("{\"mode\":\"INTERVAL\",\"intervalMinutes\":15}"));
@@ -290,37 +288,10 @@ class CraftRestockApiTest {
             String id = created.get("taskId").getAsString();
             String path = "/v1/tasks/" + id;
             assertTrue(created.getAsJsonArray("enabledSchedules").isEmpty());
-            var enabled = send(http, "POST", path + "/start", revision(created), 200);
-            assertTrue(enabled.get("scheduleEnabled").getAsBoolean());
-            assertFalse(enabled.get("nextAt").isJsonNull());
-            assertTrue(send(http, "GET", "/v1/task-runs", null, 200).getAsJsonArray("queue").isEmpty());
-            var stopped = send(http, "POST", path + "/stop", revision(enabled), 200);
-            assertFalse(stopped.get("scheduleEnabled").getAsBoolean());
-
-            body.add("revision", stopped.get("revision"));
-            body.add("schedule", JsonParser.parseString("{\"mode\":\"DAILY\",\"time\":\"04:30\",\"zoneId\":\"Asia/Shanghai\"}"));
-            var daily = send(http, "PUT", path, body, 200);
-            assertEquals("04:30", daily.getAsJsonObject("schedules").getAsJsonObject(id).get("time").getAsString());
-            body.add("revision", daily.get("revision"));
-            body.add("schedule", JsonParser.parseString("{\"mode\":\"MANUAL\"}"));
-            assertFalse(send(http, "PUT", path, body, 200).getAsJsonObject("schedules").has(id));
-
-            var other = send(http, "POST", "/v1/tasks", request(), 201).get("taskId").getAsString();
-            var active = send(http, "POST", "/v1/tasks/" + other + "/runs", null, 202);
-            assertEquals("RUNNING", active.get("state").getAsString());
-            var queued = send(http, "POST", path + "/runs", null, 202);
-            assertEquals("QUEUED", queued.get("state").getAsString());
-            assertEquals(queued.get("runId"), send(http, "POST", path + "/runs", null, 202).get("runId"));
-            var queue = send(http, "GET", "/v1/task-runs", null, 200).getAsJsonArray("queue");
-            assertEquals(1, queue.size());
-            assertEquals(queued.get("runId"), queue.get(0).getAsJsonObject().get("runId"));
-            String run = "/v1/task-runs/" + queued.get("runId").getAsString();
-            send(http, "POST", run + "/cancel", null, 200);
-            assertEquals("CANCELLED", send(http, "GET", run, null, 200).get("state").getAsString());
-            for (int i = 0; i < 5; i++) runs.tick();
-            var pending = send(http, "GET", "/v1/task-runs/" + active.get("runId").getAsString(), null, 200);
-            assertEquals("FAILED", pending.get("state").getAsString());
-            assertTrue(pending.get("message").getAsString().contains("当前环境不支持自动合成补货"), pending.toString());
+            send(http, "POST", path + "/start", revision(created), 409);
+            send(http, "POST", path + "/runs", null, 409);
+            assertTrue(service.taskRuns().queue().isEmpty());
+            assertTrue(service.tasks().enabledSchedules().isEmpty());
         }
     }
 }

@@ -5,8 +5,6 @@ import dev.stowling.v2.model.CraftRestockConfig;
 import dev.stowling.domain.BlockPosition;
 import dev.stowling.v2.category.CategoryRuleRegistry;
 import dev.stowling.v2.category.CategoryMarkerSource;
-import dev.stowling.v2.category.ContainerContentsCategoryRule;
-import dev.stowling.v2.category.UnstackableCategoryRule;
 import dev.stowling.v2.model.AppConfig;
 import dev.stowling.v2.model.AreaBounds;
 import dev.stowling.v2.model.AutoClassifyAreaDefinition;
@@ -135,7 +133,6 @@ public final class ConfigValidator {
 
     private static final Set<String> MANUAL_COORDINATE_KEYS =
             Set.of(X, Y, Z);
-
 
     private ConfigValidator() {
     }
@@ -2023,10 +2020,10 @@ public final class ConfigValidator {
             validateCategoryZoneExpansion(zone);
             if (zone.scan() != null) {
                 if (zone.expansion() != null
-                        || !dev.stowling.v2.scan.CategoryScanEngine.sameArea(
+                        || !dev.stowling.v2.scan.SavedCategoryLayout.sameArea(
                                 zone.overallArea(), zone.scan().area())
                         || !zone.bindings().equals(
-                                dev.stowling.v2.scan.CategoryScanEngine.savedBindings(zone.scan()))) {
+                                dev.stowling.v2.scan.SavedCategoryLayout.savedBindings(zone.scan()))) {
                     throw new V2ValidationException("扫描母版、有效片与保存绑定不一致");
                 }
             }
@@ -2042,7 +2039,7 @@ public final class ConfigValidator {
                     var effective = binding.optionsEnabled()
                             ? binding.categoryOptions() : zone.categoryOptions();
                     if (effective != null
-                            && !UnstackableCategoryRule.ID.equals(binding.ruleId())) {
+                            && !CategoryRuleRegistry.UNSTACKABLE.equals(binding.ruleId())) {
                         effective.validateActiveRules();
                     }
                     rules.require(binding.ruleId());
@@ -2054,11 +2051,11 @@ public final class ConfigValidator {
                     );
                 }
                 if (binding.wholeStorage()
-                        && !ContainerContentsCategoryRule.ID.equals(binding.ruleId())) {
+                        && !CategoryRuleRegistry.CONTAINER_CONTENTS.equals(binding.ruleId())) {
                     throw new V2ValidationException("整片储存区对应仅支持标记箱/木桶识别方式");
                 }
                 if (binding.markerArea().equals(binding.storageArea())
-                        && !UnstackableCategoryRule.ID.equals(binding.ruleId())) {
+                        && !CategoryRuleRegistry.UNSTACKABLE.equals(binding.ruleId())) {
                     throw new V2ValidationException(
                             "category marker and storage areas must differ"
                     );
@@ -2066,7 +2063,7 @@ public final class ConfigValidator {
                 // A dedicated layout runs as its own pass and can reuse legacy storage boxes.
                 boolean dedicatedUnstackable = zone.expansion() == null
                         && zone.bindings().size() == 1
-                        && UnstackableCategoryRule.ID.equals(binding.ruleId());
+                        && CategoryRuleRegistry.UNSTACKABLE.equals(binding.ruleId());
                 if (!dedicatedUnstackable) {
                     if (storageAreas.stream().anyMatch(area ->
                             areasOverlap(area, binding.storageArea()))) {
@@ -2113,7 +2110,7 @@ public final class ConfigValidator {
             var first = bindings.getFirst();
             var options = first.optionsEnabled() ? first.categoryOptions() : zone.categoryOptions();
             if (options == null || bindings.stream().allMatch(binding ->
-                    UnstackableCategoryRule.ID.equals(binding.ruleId()))) continue;
+                    CategoryRuleRegistry.UNSTACKABLE.equals(binding.ruleId()))) continue;
             try {
                 options.validateActiveRules();
                 if (!options.multiItemBindingsEnabled()) continue;

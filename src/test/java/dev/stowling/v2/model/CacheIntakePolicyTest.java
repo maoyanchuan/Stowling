@@ -75,14 +75,6 @@ class CacheIntakePolicyTest {
                 List.of(), List.of(), List.of(), List.of(), List.of(legacy));
         assertEquals(custom.steps(), TaskFlowNormalizer.normalize(edited).tasks().getFirst().steps());
 
-        var expanded = new TaskDefinition(original.id(), "Old", AutoClassifyTaskFactory.legacyCollectionSteps(enabled));
-        var old = new AppConfig(config.schemaVersion(), List.of(), List.of(expanded),
-                List.of(), List.of(), List.of(), List.of(), List.of(legacy));
-        var upgraded = TaskFlowNormalizer.normalize(old).tasks().getFirst();
-        var runnable = AutoClassifyTaskFactory.runnable(upgraded, legacy, java.util.Map.of());
-        assertEquals(2, runnable.steps().size());
-        assertEquals(ordinary.parameters(), runnable.steps().getFirst().parameters());
-        assertEquals(expanded.steps().getLast(), runnable.steps().getLast());
     }
 
     @Test

@@ -7,11 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import dev.stowling.automation.NavigationPort;
-import dev.stowling.automation.NavigationStatus;
-import dev.stowling.domain.BlockPosition;
-import dev.stowling.schedule.StopOutcome;
-import dev.stowling.v2.category.ContainerContentsCategoryRule;
+import dev.stowling.v2.category.CategoryRuleRegistry;
 import dev.stowling.v2.config.ConfigStore;
 import dev.stowling.v2.config.ConfigValidator;
 import dev.stowling.v2.config.V2RevisionConflictException;
@@ -28,8 +24,6 @@ import dev.stowling.v2.model.TaskSchedule;
 import dev.stowling.v2.model.TaskStepKind;
 import dev.stowling.v2.model.TaskTriggerDefinition;
 import dev.stowling.v2.model.TaskTriggerType;
-import dev.stowling.v2.runtime.TaskRunManager;
-import dev.stowling.v2.runtime.TaskRunState;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -48,7 +42,7 @@ class V2ControlServiceImplTest {
         var path = directory.resolve("scheduled-restock.json");
         var store = new ConfigStore(path);
         store.loadOrReset();
-        var service = new V2ControlServiceImpl(store, new TaskRunManager(new FailedNavigation()), List::of);
+        var service = new V2ControlServiceImpl(store, List::of);
         var point = createPoint(service, "工作台");
         var zone = service.createCategoryZone(new CategoryZoneRequest("补货区", List.of(
                 new CategoryBindingRequest(10, 64, 0, 10, 64, 0, 11, 64, 0, 11, 64, 0,
@@ -83,20 +77,17 @@ class V2ControlServiceImplTest {
         var path = directory.resolve("legacy-priority.json");
         var store = new ConfigStore(path);
         store.loadOrReset();
-        var service = new V2ControlServiceImpl(store, new TaskRunManager(new FailedNavigation()), List::of);
+        var service = new V2ControlServiceImpl(store, List::of);
         var point = "coordinate:" + createPoint(service, "掉落点").id();
         var pickup = service.createAutoClassifyTask(new AutoClassifyTaskRequest("拾取", false,
                 null, null, new AutoClassifyDetectionRequest(point, 8), point, List.of(),
                 TaskPriority.NORMAL, null, null, null, null, Kind.PICKUP, null));
-        service.startAutoClassifyTask(pickup.item().id(), new RevisionRequest(pickup.revision()));
         var json = com.google.gson.JsonParser.parseString(java.nio.file.Files.readString(path)).getAsJsonObject();
         json.getAsJsonArray("autoClassifyTasks").get(0).getAsJsonObject().addProperty("collectionPriority", priority);
-        json.getAsJsonArray("triggers").get(0).getAsJsonObject().addProperty("priority", priority);
         json.getAsJsonArray("tasks").get(0).getAsJsonObject().addProperty("priority", priority);
         java.nio.file.Files.writeString(path, json.toString());
         var loaded = new ConfigStore(path).loadOrReset().config();
         assertEquals(TaskPriority.NORMAL, loaded.autoClassifyTasks().getFirst().collectionPriority());
-        assertEquals(TaskPriority.NORMAL, loaded.triggers().getFirst().priority());
         assertEquals(TaskPriority.valueOf(priority), loaded.tasks().getFirst().priority());
     }
 
@@ -175,8 +166,7 @@ class V2ControlServiceImplTest {
         Path path = directory.resolve("classification-mainline.json");
         var store = new ConfigStore(path);
         store.loadOrReset();
-        var service = new V2ControlServiceImpl(store,
-                new TaskRunManager(new FailedNavigation()), List::of);
+        var service = new V2ControlServiceImpl(store, List::of);
         var point = createPoint(service, "Cache");
         var zone = service.createCategoryZone(new CategoryZoneRequest("Storage",
                 List.of(new CategoryBindingRequest(10, 64, 0, 10, 64, 0,
@@ -209,8 +199,7 @@ class V2ControlServiceImplTest {
         Path path = directory.resolve("auto-eat-refill.json");
         var store = new ConfigStore(path);
         store.loadOrReset();
-        var service = new V2ControlServiceImpl(store,
-                new TaskRunManager(new FailedNavigation()), List::of);
+        var service = new V2ControlServiceImpl(store, List::of);
         var chest = createPoint(service, "Food chest");
         var settings = new AutoEatTask.Settings("Meal", "minecraft:bread", chest.id(), 15, 3,
                 false, TaskPriority.NORMAL, true, 17);
@@ -219,26 +208,25 @@ class V2ControlServiceImplTest {
         assertEquals(TaskPriority.NORMAL, service.tasks().tasks().getFirst().priority());
         assertEquals(TaskPriority.NORMAL, service.taskTriggers().triggers().getFirst().priority());
 
-        var listening = service.setAutoEatListening(created.taskId(),
-                new RevisionRequest(created.revision()), true);
+        assertThrows(IllegalStateException.class, () -> service.setAutoEatListening(created.taskId(),
+                new RevisionRequest(created.revision()), true));
         var disabled = new AutoEatTask.Settings("Meal", "minecraft:bread", chest.id(), 15, 3,
-                true, TaskPriority.BACKGROUND, false, 17);
-        service.saveAutoEatTask(created.taskId(), listening.revision(), disabled);
+                false, TaskPriority.BACKGROUND, false, 17);
+        service.saveAutoEatTask(created.taskId(), created.revision(), disabled);
 
         var reopened = new ConfigStore(path);
         reopened.loadOrReset();
-        var restored = new V2ControlServiceImpl(reopened,
-                new TaskRunManager(new FailedNavigation()), List::of);
+        var restored = new V2ControlServiceImpl(reopened, List::of);
         var saved = restored.autoEatTasks();
         assertEquals(disabled, saved.items().getFirst().settings());
         assertEquals(TaskPriority.BACKGROUND, restored.tasks().tasks().getFirst().priority());
         var trigger = restored.taskTriggers().triggers().getFirst();
         assertEquals(TaskPriority.BACKGROUND, trigger.priority());
         assertNull(trigger.requiredProtectedFood());
-        assertTrue(trigger.enabled());
+        assertFalse(trigger.enabled());
 
         var enabled = new AutoEatTask.Settings("Meal", "minecraft:bread", chest.id(), 15, 3,
-                true, TaskPriority.BACKGROUND, true, 17);
+                false, TaskPriority.BACKGROUND, true, 17);
         var updated = restored.saveAutoEatTask(created.taskId(), saved.revision(), enabled);
         assertEquals(enabled, updated.items().getFirst().settings());
         assertNull(restored.taskTriggers().triggers().getFirst().requiredProtectedFood());
@@ -264,8 +252,7 @@ class V2ControlServiceImplTest {
         var path = directory.resolve("folder-selection.json");
         var store = new ConfigStore(path);
         store.loadOrReset();
-        var service = new V2ControlServiceImpl(store,
-                new TaskRunManager(new FailedNavigation()), List::of);
+        var service = new V2ControlServiceImpl(store, List::of);
         var source = "coordinate:" + createPoint(service, "来源箱").id();
         var folder = UUID.randomUUID();
         var ref = "folder:" + folder;
@@ -301,7 +288,7 @@ class V2ControlServiceImplTest {
         var path = directory.resolve("classification-organization.json");
         var store = new ConfigStore(path);
         store.loadOrReset();
-        var service = new V2ControlServiceImpl(store, new TaskRunManager(new FailedNavigation()), List::of);
+        var service = new V2ControlServiceImpl(store, List::of);
         var point = createPoint(service, "待分类");
         var zone = service.createCategoryZone(new CategoryZoneRequest("分类区",
                 List.of(new CategoryBindingRequest(10, 64, 0, 10, 64, 0,
@@ -337,8 +324,7 @@ class V2ControlServiceImplTest {
         var path = directory.resolve("independent-storage-tasks.json");
         var store = new ConfigStore(path);
         store.loadOrReset();
-        var service = new V2ControlServiceImpl(store,
-                new TaskRunManager(new FailedNavigation()), List::of);
+        var service = new V2ControlServiceImpl(store, List::of);
         var point = createPoint(service, "Pickup");
         String pointRef = "coordinate:" + point.id();
         var zone = service.createCategoryZone(new CategoryZoneRequest("Sorted storage",
@@ -363,57 +349,9 @@ class V2ControlServiceImplTest {
         assertEquals(6, pickup.item().detection().intervalSeconds());
         assertEquals(45, pickup.item().followUpDelaySeconds());
 
-        var listening = service.startAutoClassifyTask(pickup.item().id(),
-                new RevisionRequest(pickup.revision()));
-        assertEquals(1, listening.item().triggerIds().size());
+        assertThrows(IllegalStateException.class, () -> service.startAutoClassifyTask(pickup.item().id(),
+                new RevisionRequest(pickup.revision())));
         assertTrue(service.taskRuns().queue().isEmpty());
-        var reopened = new ConfigStore(path).loadOrReset().config();
-        var target = reopened.tasks().stream().filter(task -> task.id().equals(classification.item().id()))
-                .findFirst().orElseThrow();
-        assertTrue(dev.stowling.v2.model.AutoClassifyDefinition.isClassificationRound(target.steps()));
-        var followUp = reopened.tasks().stream().filter(task -> task.id().equals(pickup.item().id()))
-                .findFirst().orElseThrow().steps().getLast();
-        assertEquals(ConfigValidator.DROPPED_ITEM_PICKUP, followUp.moduleId());
-        assertEquals(next, followUp.parameters().get(ConfigValidator.TASK_REF));
-        assertEquals("45", followUp.parameters().get(ConfigValidator.CREATE_DELAY_SECONDS));
-        assertEquals(120, reopened.triggers().getFirst().intervalTicks());
-        assertEquals(6, listening.item().detection().intervalSeconds());
-        assertTrue(listening.item().followUpEnabled());
-
-        var disabled = service.updateAutoClassifyTask(pickup.item().id(),
-                new AutoClassifyTaskUpdateRequest(listening.revision(), null, null, null, null,
-                        new AutoClassifyDetectionRequest(pointRef, null, 6), pointRef, List.of(),
-                        TaskPriority.NORMAL, null, null, null, null, null, null, null, false));
-        assertFalse(disabled.item().followUpEnabled());
-        assertEquals(next, disabled.item().followUpTaskRef());
-        assertEquals(45, disabled.item().followUpDelaySeconds());
-        var disabledConfig = new ConfigStore(path).loadOrReset().config();
-        assertFalse(disabledConfig.autoClassifyTasks().stream()
-                .filter(item -> item.id().equals(pickup.item().id()))
-                .findFirst().orElseThrow().followUpEnabled());
-        assertTrue(disabledConfig.tasks().stream()
-                .filter(task -> task.id().equals(pickup.item().id()))
-                .findFirst().orElseThrow().steps().stream()
-                .noneMatch(step -> step.parameters().containsKey(ConfigValidator.TASK_REF)));
-
-        var stopped = service.stopAutoClassifyTask(pickup.item().id(),
-                new RevisionRequest(disabled.revision()));
-        var restarted = service.startAutoClassifyTask(pickup.item().id(),
-                new RevisionRequest(stopped.revision()));
-        assertFalse(restarted.item().followUpEnabled());
-        assertEquals(next, restarted.item().followUpTaskRef());
-
-        var resumed = service.updateAutoClassifyTask(pickup.item().id(),
-                new AutoClassifyTaskUpdateRequest(restarted.revision(), null, null, null, null,
-                        new AutoClassifyDetectionRequest(pointRef, null, 6), pointRef, List.of(),
-                        TaskPriority.NORMAL, null, null, null, null, null, null, null, true));
-        assertTrue(resumed.item().followUpEnabled());
-        assertEquals(next, resumed.item().followUpTaskRef());
-        assertEquals(45, resumed.item().followUpDelaySeconds());
-        var resumedConfig = new ConfigStore(path).loadOrReset().config();
-        assertEquals(next, resumedConfig.tasks().stream()
-                .filter(task -> task.id().equals(pickup.item().id()))
-                .findFirst().orElseThrow().steps().getFirst().parameters().get(ConfigValidator.TASK_REF));
     }
 
     @Test
@@ -421,8 +359,7 @@ class V2ControlServiceImplTest {
         var path = directory.resolve("pickup-follow-up-switch.json");
         var store = new ConfigStore(path);
         store.loadOrReset();
-        var service = new V2ControlServiceImpl(store,
-                new TaskRunManager(new FailedNavigation()), List::of);
+        var service = new V2ControlServiceImpl(store, List::of);
         var point = createPoint(service, "Pickup");
         String pointRef = "coordinate:" + point.id();
         var created = service.createAutoClassifyTask(new AutoClassifyTaskRequest(
@@ -441,43 +378,12 @@ class V2ControlServiceImplTest {
                 .autoClassifyTasks().getFirst().followUpEnabled());
     }
 
-    @ParameterizedTest
-    @ValueSource(booleans = {true, false})
-    void stoppingPickupSwitchCancelsTheQueuedOrActiveRound(boolean queued) {
-        var store = new ConfigStore(directory.resolve("pickup-stop.json"));
-        store.loadOrReset();
-        var runs = new TaskRunManager(new FailedNavigation());
-        var service = new V2ControlServiceImpl(store, runs, List::of);
-        var point = createPoint(service, "检测点");
-        String ref = "coordinate:" + point.id();
-        var saved = service.createAutoClassifyTask(new AutoClassifyTaskRequest("拾取", true, null, null,
-                new AutoClassifyDetectionRequest(ref, null), ref, List.of(), TaskPriority.NORMAL, null,
-                null, null, new dev.stowling.v2.model.CacheIntakePolicy(true, null, 80), Kind.PICKUP, null));
-        assertFalse(saved.item().cachePolicy().enabled());
-        var config = store.read().config();
-        var task = config.tasks().stream().filter(t -> t.id().equals(saved.item().id())).findFirst().orElseThrow();
-        if (queued) {
-            var blocker = new dev.stowling.v2.model.TaskDefinition(UUID.randomUUID(), "当前任务", task.steps());
-            runs.startOnce(blocker, config);
-        }
-        var run = runs.startOnce(task, config);
-        assertEquals(queued ? TaskRunState.QUEUED : TaskRunState.RUNNING, run.state());
-        var stopped = service.stopAutoClassifyTask(task.id(), new RevisionRequest(saved.revision()));
-        assertFalse(stopped.item().enabled());
-        assertTrue(runs.triggerStatuses().isEmpty());
-        runs.tick();
-        var finished = runs.runs().stream().filter(r -> r.runId().equals(run.runId())).findFirst().orElseThrow();
-        assertEquals(TaskRunState.CANCELLED, finished.state());
-        assertEquals("已取消", finished.message());
-    }
-
     @Test
     void persistsMixedRootOrderAndMovesCoordinatesBetweenFolders() {
         var path = directory.resolve("bookmarks.json");
         var store = new ConfigStore(path);
         store.loadOrReset();
-        var service = new V2ControlServiceImpl(store,
-                new TaskRunManager(new FailedNavigation()), List::of);
+        var service = new V2ControlServiceImpl(store, List::of);
         var point = createPoint(service, "Pickup");
         var region = service.createRegion(new RegionRequest("Cache", 0, 64, 0, 2, 64, 2))
                 .regions().getFirst();
@@ -548,12 +454,11 @@ class V2ControlServiceImplTest {
     }
 
     @Test
-    void startsTheRefreshScheduleOnlyAfterEnablingAndPreservesItsAnchorOnEdits() {
+    void rejectsScheduledStartWithoutEnablingOrChangingTheRevision() {
         Path path = directory.resolve("refresh-schedule.json");
         ConfigStore store = new ConfigStore(path);
         store.loadOrReset();
-        var service = new V2ControlServiceImpl(store,
-                new TaskRunManager(new FailedNavigation()), List::of);
+        var service = new V2ControlServiceImpl(store, List::of);
         var region = service.createRegion(new RegionRequest("Stock", 0, 64, 0, 3, 64, 3))
                 .regions().getFirst();
         var steps = List.of(new TaskStepRequest(null, "REFRESH_CONTAINER_CACHE",
@@ -566,41 +471,26 @@ class V2ControlServiceImplTest {
         assertTrue(created.enabledSchedules().isEmpty());
         assertTrue(service.taskRuns().triggers().isEmpty());
 
-        var started = service.setRefreshTaskRunning(id, new RevisionRequest(created.revision()),
-                true);
-        assertTrue(started.scheduleEnabled());
-        assertNull(started.runState());
-        assertNotNull(started.nextAt());
-        TaskSchedule persisted = service.tasks().schedules().get(id);
-        assertNotNull(persisted.anchorEpochSecond());
-
-        var reopened = new ConfigStore(path);
-        reopened.loadOrReset();
-        var restarted = new V2ControlServiceImpl(reopened,
-                new TaskRunManager(new FailedNavigation()), List::of);
-        assertEquals(persisted, restarted.tasks().schedules().get(id));
-        var renamed = restarted.updateTask(id, new TaskUpdateRequest(
-                restarted.tasks().revision(), "Renamed", steps));
-        assertEquals(persisted, renamed.schedules().get(id));
-        assertTrue(renamed.enabledSchedules().contains(id));
-
-        var paused = restarted.setRefreshTaskRunning(id, new RevisionRequest(renamed.revision()),
-                false);
-        assertFalse(paused.scheduleEnabled());
-        assertNull(paused.nextAt());
-        assertTrue(restarted.taskRuns().triggers().isEmpty());
-        assertEquals(persisted, restarted.tasks().schedules().get(id));
-
-        var manual = new TaskSchedule(TaskSchedule.Mode.MANUAL, null, null, null, null);
-        var updated = restarted.updateTask(id, new TaskUpdateRequest(paused.revision(),
-                "Renamed", TaskPriority.NORMAL, false, steps, null, null, false, false,
-                null, null, manual));
-        assertTrue(updated.schedules().isEmpty());
-        assertTrue(restarted.taskRuns().triggers().isEmpty());
+        assertThrows(IllegalStateException.class, () ->
+                service.setRefreshTaskRunning(id, new RevisionRequest(created.revision()), true));
+        assertEquals(created.revision(), service.tasks().revision());
+        assertTrue(service.tasks().enabledSchedules().isEmpty());
     }
 
     @Test
-    void startsManualRefreshOnceAndRequestsSafeStop() {
+    void disconnectedPanelReportsUnavailableDataAndPreservesSettings() {
+        var service = service();
+        var revision = service.tasks().revision();
+        assertFalse(service.playerInventory().available());
+        assertEquals("UNAVAILABLE", service.warehouseInventory(true).state());
+        assertThrows(IllegalStateException.class, () -> service.setPlayerInventoryLocked("", 0, true));
+        assertThrows(IllegalStateException.class, () -> service.scanCategoryZone(
+                new dev.stowling.v2.model.AreaBounds(0, 0, 0, 1, 1, 1), null, null));
+        assertEquals(revision, service.tasks().revision());
+    }
+
+    @Test
+    void manualRefreshDoesNotCreateARun() {
         var service = service();
         var region = service.createRegion(new RegionRequest("Stock", 0, 64, 0, 3, 64, 3))
                 .regions().getFirst();
@@ -610,16 +500,8 @@ class V2ControlServiceImplTest {
         UUID id = created.taskId();
         var request = new RevisionRequest(created.revision());
 
-        var started = service.setRefreshTaskRunning(id, request, true);
-        assertEquals(TaskRunState.RUNNING, started.runState());
-        assertFalse(started.scheduleEnabled());
-        assertNull(started.nextAt());
-        service.setRefreshTaskRunning(id, request, true);
-        assertEquals(1, service.taskRuns().runs().stream()
-                .filter(run -> run.taskId().equals(id)).count());
-
-        var stopped = service.setRefreshTaskRunning(id, request, false);
-        assertEquals(TaskRunState.INTERRUPTING, stopped.runState());
+        assertThrows(IllegalStateException.class, () -> service.setRefreshTaskRunning(id, request, true));
+        assertTrue(service.taskRuns().runs().isEmpty());
         assertTrue(service.taskRuns().queue().isEmpty());
     }
 
@@ -628,16 +510,14 @@ class V2ControlServiceImplTest {
         Path path = directory.resolve("auto-eat.json");
         ConfigStore store = new ConfigStore(path);
         store.loadOrReset();
-        var service = new V2ControlServiceImpl(store,
-                new TaskRunManager(new FailedNavigation()), List::of);
+        var service = new V2ControlServiceImpl(store, List::of);
         var chest = createPoint(service, "Food chest");
         var paused = new AutoEatTask.Settings("Meal", "minecraft:bread", chest.id(), 18, 2, false);
         var created = service.saveAutoEatTask(null, service.autoEatTasks().revision(), paused);
 
         var reopened = new ConfigStore(path);
         reopened.loadOrReset();
-        var restoredService = new V2ControlServiceImpl(reopened,
-                new TaskRunManager(new FailedNavigation()), List::of);
+        var restoredService = new V2ControlServiceImpl(reopened, List::of);
         var restored = restoredService.autoEatTasks();
         assertEquals(List.of(new AutoEatTask(created.taskId(), paused)), restored.items());
         assertTrue(restoredService.taskRuns().triggers().isEmpty());
@@ -650,33 +530,6 @@ class V2ControlServiceImplTest {
                 created.taskId(), new RevisionRequest(updated.revision()));
         assertTrue(deleted.items().isEmpty());
         assertTrue(restoredService.taskTriggers().triggers().isEmpty());
-    }
-
-    @Test
-    void onlyTheListeningOperationChangesAutoEatState() {
-        V2ControlService service = service();
-        var settings = new AutoEatTask.Settings("Meal", "minecraft:bread", null, 18, 2, true);
-        var created = service.saveAutoEatTask(null, service.autoEatTasks().revision(), settings);
-        var id = created.taskId();
-        assertFalse(created.items().getFirst().settings().enabled());
-        assertTrue(service.taskRuns().triggers().isEmpty());
-
-        var paused = service.saveAutoEatTask(id, created.revision(), settings);
-        assertFalse(paused.items().getFirst().settings().enabled());
-        var started = service.setAutoEatListening(id, new RevisionRequest(paused.revision()), true);
-        assertTrue(started.items().getFirst().settings().enabled());
-        assertEquals(1, service.taskRuns().triggers().size());
-
-        var edit = new AutoEatTask.Settings("Meal", "minecraft:bread", null, 17, 2, false);
-        var updated = service.saveAutoEatTask(id, started.revision(), edit);
-        assertTrue(updated.items().getFirst().settings().enabled());
-        assertEquals(17, updated.items().getFirst().settings().foodLevelThreshold());
-        assertEquals(1, service.taskRuns().triggers().size());
-
-        var stopped = service.setAutoEatListening(id, new RevisionRequest(updated.revision()),
-                false);
-        assertFalse(stopped.items().getFirst().settings().enabled());
-        assertTrue(service.taskRuns().triggers().isEmpty());
     }
 
     @Test
@@ -713,14 +566,13 @@ class V2ControlServiceImplTest {
     void materialHistoryReturnsDeliveriesForRequestedTask() throws IOException {
         var store = new ConfigStore(directory.resolve("config.json"));
         store.loadOrReset();
-        var runs = new TaskRunManager(new FailedNavigation());
         var id = UUID.randomUUID();
         var file = directory.resolve("history.json");
         Files.writeString(file, """
                 [{"taskId":"%s","scope":"world","delivered":{"minecraft:glass":3}}]
                 """.formatted(id));
-        runs.materialHistory().configure(file, () -> "world");
-        V2ControlService service = new V2ControlServiceImpl(store, runs, List::of);
+        var service = new V2ControlServiceImpl(store, List::of);
+        service.materialHistory().configure(file, () -> "world");
 
         var history = service.materialHistory(id);
         assertEquals(Map.of("minecraft:glass", 3), history.getFirst().delivered());
@@ -880,21 +732,6 @@ class V2ControlServiceImplTest {
     }
 
     @Test
-    void startingCombinedPickupWithClassificationDisabledOnlyArmsTheDetector() {
-        var store = new ConfigStore(directory.resolve("combined.json"));
-        store.loadOrReset();
-        var runs = new TaskRunManager(new FailedNavigation());
-        var service = new V2ControlServiceImpl(store, runs, List::of);
-        var point = "coordinate:" + createPoint(service, "Drops").id();
-        var created = service.createAutoClassifyTask(new AutoClassifyTaskRequest("Collect", false,
-                true, false, new AutoClassifyDetectionRequest(point, 8), point, List.of(),
-                TaskPriority.NORMAL, false, null, null, null, Kind.COMBINED, null));
-        var started = service.startAutoClassifyTask(created.item().id(), new RevisionRequest(created.revision()));
-        assertEquals(1, started.item().triggerIds().size());
-        assertTrue(runs.runs().isEmpty());
-    }
-
-    @Test
     void createsDraftAutoClassifyAndHidesDerivedTasks() {
         V2ControlService service = service();
         CoordinatePoint point = createPoint(service, "Drops");
@@ -939,7 +776,7 @@ class V2ControlServiceImplTest {
                                 34,
                                 64,
                                 18,
-                                ContainerContentsCategoryRule.ID,
+                                CategoryRuleRegistry.CONTAINER_CONTENTS,
                                 List.of(),
                                 List.of()
                         ))
@@ -961,7 +798,7 @@ class V2ControlServiceImplTest {
                                 44,
                                 64,
                                 18,
-                                ContainerContentsCategoryRule.ID,
+                                CategoryRuleRegistry.CONTAINER_CONTENTS,
                                 List.of(),
                                 List.of()
                         ))
@@ -1039,28 +876,9 @@ class V2ControlServiceImplTest {
         );
         assertEquals(2, service.autoClassifyTasks().items().size());
 
-        AutoClassifyTaskResponse started = service.startAutoClassifyTask(
-                created.item().id(),
-                new RevisionRequest(manualRemoved.revision())
-        );
-        assertTrue(started.item().enabled());
-        assertTrue(started.item().overflowEnabled());
-        assertEquals(1, started.item().triggerIds().size());
-        assertEquals(0, service.tasks().tasks().size());
-        var edited = service.updateAutoClassifyTask(created.item().id(),
-                new AutoClassifyTaskUpdateRequest(started.revision(), "改名", true, true, true,
-                        new AutoClassifyDetectionRequest("coordinate:" + point.id(), 8),
-                        "region:" + region.id(),
-                        List.of(new AutoClassifyAreaRequest("category-zone:" + zone.id())),
-                        TaskPriority.NORMAL));
-        assertEquals("改名", edited.item().name());
-        assertThrows(
-                IllegalStateException.class,
-                () -> service.deleteAutoClassifyTask(
-                        created.item().id(),
-                        new RevisionRequest(edited.revision())
-                )
-        );
+        assertThrows(IllegalStateException.class, () -> service.startAutoClassifyTask(
+                created.item().id(), new RevisionRequest(manualRemoved.revision())));
+        assertTrue(service.taskRuns().runs().isEmpty());
     }
 
     @Test
@@ -1153,7 +971,7 @@ class V2ControlServiceImplTest {
         var path = directory.resolve("regions.json");
         var store = new ConfigStore(path);
         store.loadOrReset();
-        var service = new V2ControlServiceImpl(store, new TaskRunManager(new FailedNavigation()), List::of);
+        var service = new V2ControlServiceImpl(store, List::of);
         var region = service.createRegion(new RegionRequest("Farm", 0, 64, 0, 2, 64, 2, mode))
                 .regions().getFirst();
         assertEquals(mode, region.storageMode());
@@ -1248,7 +1066,7 @@ class V2ControlServiceImplTest {
     }
 
     @Test
-    void storesIndependentDroppedItemTriggerAndExposesItsIdleStatus() {
+    void storesIndependentDroppedItemTriggerWithoutActivatingIt() {
         V2ControlService service = service();
         CoordinatePoint point = createPoint(service, "Drops");
         CoordinatePoint taskPoint = createPoint(service, "Task target");
@@ -1281,11 +1099,7 @@ class V2ControlServiceImplTest {
         TaskTriggerDefinition trigger = created.triggers().getFirst();
         assertEquals("minecraft:oak_log", trigger.itemFilter());
         assertEquals(TaskPriority.NORMAL, trigger.priority());
-        assertEquals(1, service.taskRuns().triggers().size());
-        assertEquals(
-                "IDLE",
-                service.taskRuns().triggers().getFirst().state().name()
-        );
+        assertTrue(service.taskRuns().triggers().isEmpty());
         CoordinateInUseException exception = assertThrows(
                 CoordinateInUseException.class,
                 () -> service.deleteCoordinate(
@@ -1591,9 +1405,7 @@ class V2ControlServiceImplTest {
         );
         store.loadOrReset();
         return new V2ControlServiceImpl(
-                store,
-                new TaskRunManager(new FailedNavigation()),
-                List::of
+                store, List::of
         );
     }
 
@@ -1637,26 +1449,5 @@ class V2ControlServiceImplTest {
                 false,
                 folderId
         );
-    }
-
-    private static final class FailedNavigation implements NavigationPort {
-        @Override
-        public NavigationStatus start(BlockPosition target) {
-            return NavigationStatus.FAILED;
-        }
-
-        @Override
-        public NavigationStatus status(BlockPosition target) {
-            return NavigationStatus.FAILED;
-        }
-
-        @Override
-        public void cancel() {
-        }
-
-        @Override
-        public StopOutcome requestStop() {
-            return StopOutcome.CLEAN;
-        }
     }
 }

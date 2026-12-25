@@ -13,10 +13,6 @@ def read(name: str) -> str:
     return (WEB / name).read_text(encoding="utf-8")
 
 
-def read_java(relative_path: str) -> str:
-    return (ROOT / relative_path).read_text(encoding="utf-8")
-
-
 def between(source: str, start: str, end: str) -> str:
     start_index = source.index(start)
     content_start = start_index + len(start)
@@ -213,19 +209,6 @@ def test_auto_ui_loads_independent_api_and_expected_array_properties() -> None:
     assert "Array.isArray(tasks.items) ? tasks.items : []" in loading
     assert "/v1/category-rules" not in loading
     assert "state.revision = String(tasks.revision || \"\");" in loading
-
-
-def test_smart_recognition_reads_the_item_inside_a_flower_pot() -> None:
-    resolver = read_java(
-        "src/main/java/dev/stowling/client/automation/"
-        "MinecraftCategoryZoneResolver.java"
-    )
-
-    assert "instanceof FlowerPotBlock flowerPot" in resolver
-    assert "flowerPot.getPotted().asItem()" in resolver
-    assert "PottedBlockItems.itemId(blockId)" in resolver
-    assert "CategoryMarkerSource.PLACED_ITEM" in resolver
-    assert "CategoryMarkerSource.FLOWER_POT" in resolver
 
 
 def test_auto_ui_delegates_flat_business_rules_to_the_model() -> None:

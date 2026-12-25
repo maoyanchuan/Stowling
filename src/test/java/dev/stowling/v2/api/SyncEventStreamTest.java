@@ -6,7 +6,6 @@ import dev.stowling.v2.config.ConfigStore;
 import dev.stowling.v2.control.SyncVersionTracker;
 import dev.stowling.v2.control.SyncVersionTracker.Domain;
 import dev.stowling.v2.control.V2ControlServiceImpl;
-import dev.stowling.v2.runtime.TaskRunManager;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
@@ -50,11 +49,10 @@ class SyncEventStreamTest {
     private void start(WebAuthStore auth, Duration heartbeat) throws IOException {
         var store = new ConfigStore(directory.resolve("stowling.json"));
         store.loadOrReset();
-        var runs = new TaskRunManager(new V2ControlServerTest.FailedNavigation());
-        var service = new V2ControlServiceImpl(store, runs, List::of);
+        var service = new V2ControlServiceImpl(store, List::of);
         tracker = service.syncVersions();
         server = new V2ControlServer(new InetSocketAddress("127.0.0.1", 0), service,
-                List.of(), auth, runs, heartbeat);
+                List.of(), auth, heartbeat);
         server.start();
         base = URI.create("http://127.0.0.1:" + server.localAddress().getPort());
     }

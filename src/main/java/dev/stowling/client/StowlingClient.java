@@ -8,7 +8,6 @@ import java.io.IOException;
 import java.util.List;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
-import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.resource.v1.ResourceLoader;
 import net.fabricmc.fabric.api.resource.v1.reloader.ResourceReloaderKeys;
 import net.minecraft.client.Minecraft;
@@ -27,7 +26,6 @@ public final class StowlingClient implements ClientModInitializer {
                 manager -> ItemIconService.SHARED.invalidateForReload();
         resources.registerReloadListener(iconListener, reloadIcons);
         resources.addListenerOrdering(ResourceReloaderKeys.Client.MODELS, iconListener);
-        dev.stowling.client.automation.WorkstationSpeed.register();
         StowlingMenu.register(() -> runtime == null ? null : runtime.controls(),
                 () -> runtime == null ? null : runtime.webPanel(),
                 () -> runtime == null ? List.of() : runtime.startupIssues(),
@@ -40,7 +38,6 @@ public final class StowlingClient implements ClientModInitializer {
             Stowling.LOGGER.error("Stowling client runtime could not start", exception);
             return;
         }
-        ClientTickEvents.END_CLIENT_TICK.register(client -> runtime.tick());
         ClientLifecycleEvents.CLIENT_STOPPING.register(client -> {
             ItemIconService.SHARED.closeRenderQueue();
             if (runtime != null) {

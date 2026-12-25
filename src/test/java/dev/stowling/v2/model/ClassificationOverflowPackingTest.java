@@ -7,7 +7,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.google.gson.Gson;
 import dev.stowling.v2.config.ConfigValidator;
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
@@ -34,10 +33,6 @@ class ClassificationOverflowPackingTest {
                     assertEquals(effective, routing.stream().anyMatch(step -> Boolean.parseBoolean(
                             step.parameters().get(ClassificationRemainderPolicy
                                     .OVERFLOW_PACKING_ENABLED))));
-                    var cleanup = TaskCleanupRouting.fromSteps(routing);
-                    assertEquals(effective, cleanup.overflowPackingEnabled());
-                    assertEquals(cleanup, TaskCleanupRouting.fromParameters(cleanup.parameters()));
-                    assertFalse(cleanup.legacyOverflowEnabled());
                     var config = new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION, List.of(), tasks,
                             List.of(), List.of(), List.of(), List.of(), List.of(definition));
                     var normalized = TaskFlowNormalizer.normalize(config);
@@ -68,15 +63,6 @@ class ClassificationOverflowPackingTest {
                 ClassificationRemainderPolicy.OVERFLOW_PACKING_ENABLED));
         assertTrue(routes.get(1).parameters().containsKey(
                 ClassificationRemainderPolicy.OVERFLOW_PACKING_ENABLED));
-        var snapshot = TaskCleanupRouting.fromSteps(steps);
-        assertTrue(snapshot.overflowPackingEnabled());
-        assertFalse(snapshot.mixedBoxes());
-        assertFalse(TaskCleanupRouting.fromSteps(List.of(TaskStep.action(UUID.randomUUID(),
-                ConfigValidator.PACK_OVERFLOW, Map.of()))).overflowPackingEnabled());
-        assertFalse(TaskCleanupRouting.fromSteps(AutoClassifyTaskFactory.tasks(
-                definition(AutoClassifyDefinition.Kind.CLASSIFICATION, false, true), List.of())
-                .getFirst().steps()).overflowPackingEnabled());
-        assertTrue(snapshot.overflowPackingEnabled());
     }
 
     private static AutoClassifyDefinition definition(AutoClassifyDefinition.Kind kind,

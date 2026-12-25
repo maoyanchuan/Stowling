@@ -255,27 +255,6 @@ class TaskDiagnosticLogTest {
     }
 
     @Test
-    void nestedScopesRestoreTheParentAndDoNotAttachUnscopedEventsToFinishedTasks() {
-        TaskDiagnosticLog log = new TaskDiagnosticLog();
-        UUID owner = UUID.randomUUID();
-        TaskTrace.within(log, owner, "TASK", "2.1", "COLLECT", () -> {
-            TaskTrace.event("CALL", "outer", "");
-            TaskTrace.within(log, owner, "CLEANUP", "1", "STORE", () -> {
-                TaskTrace.event("WAIT", "inner", "cache");
-                return null;
-            });
-            TaskTrace.event("RETURN", "outer", "");
-            return null;
-        });
-        TaskTrace.event("CALL", "unscoped", "");
-        var events = log.read(0, 10).events();
-        assertEquals(3, events.size());
-        assertEquals("TASK", events.getLast().phase());
-        assertEquals("2.1", events.getLast().step());
-        assertFalse(TaskTrace.active());
-    }
-
-    @Test
     void overlappingErrorsRetainTheirOwnCausesAndCleanup() throws Exception {
         var clock = new MutableClock();
         clock.millis = 1_800_000_000_000L;

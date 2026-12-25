@@ -11,6 +11,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
+/** Builds saved editor definitions and trigger settings only. */
 public final class AutoClassifyTaskFactory {
     private static final int TRIGGER_COOLDOWN_TICKS = 100;
     private static final int MAX_NAME_LENGTH = 80;
@@ -123,40 +124,6 @@ public final class AutoClassifyTaskFactory {
         return parameters;
     }
 
-    /** Old saves still carry expanded steps. Only fold generated recipes, never user-authored flows. */
-    public static TaskDefinition runnable(TaskDefinition task, AutoClassifyDefinition owner,
-            Map<UUID, RegionDefinition> regions) {
-        if (owner == null || owner.kind() != Kind.COMBINED) return task;
-        var first = task.steps().getFirst();
-        List<TaskStep> goals;
-        if (task.id().equals(owner.id())) {
-            if (task.steps().size() < 2 || task.steps().get(1).kind() != TaskStepKind.REPEAT
-                    || !sameRecipe(task.steps(), legacyCollectionSteps(owner))) return task;
-            var pickup = collectionSteps(owner, owner.cachePolicy().enabled()).getFirst();
-            var goal = TaskStep.action(first.id(), pickup.moduleId(), pickup.parameters());
-            goals = owner.classificationEnabled() ? List.of(goal, task.steps().getLast()) : List.of(goal);
-        } else if (task.id().equals(owner.classificationTaskId()) && !owner.classificationAreas().isEmpty()) {
-            var params = classificationSettings(owner);
-            if (AutoClassifyDefinition.isClassificationRound(task.steps())) {
-                if (!first.parameters().equals(params)) return task;
-            } else if (!ConfigValidator.SCAN_CONTAINERS_IN_REGION.equals(first.moduleId())
-                    || !sameRecipe(task.steps(), legacyClassificationSteps(owner))) {
-                return task;
-            }
-            var policy = owner.remainderPolicy();
-            var cleanup = new TaskCleanupRouting(false,
-                    policy.overflowEnabled() ? ResourceReference.parse(policy.overflowDestinationRef()) : null,
-                    owner.overflowEnabled() ? ResourceReference.parse(owner.overflowDestinationRef()) : null,
-                    !owner.overflowEnabled() || owner.robotWarehouseMixedBoxes());
-            params.putAll(cleanup.parameters());
-            params.putAll(ClassificationRouting.resolve(owner, regions).parameters());
-            goals = List.of(TaskStep.action(first.id(), AutoClassifyDefinition.CLASSIFICATION_MODULE, params));
-        } else return task;
-        return new TaskDefinition(task.id(), task.name(), task.priority(), task.repeatWhenIdle(), goals,
-                task.interruptionMode(), task.interruptionTaskRef(), task.defaultInterruptionFlow(),
-                task.requeueAfterInterruption(), task.folderId(), task.cleanupPolicy(), task.autoEatOptions());
-    }
-
     // Persisted UUIDs differ across saves. A changed operation, option or nested step is a custom flow.
     private static boolean sameRecipe(List<TaskStep> saved, List<TaskStep> generated) {
         if (saved.size() != generated.size()) return false;
@@ -175,41 +142,6 @@ public final class AutoClassifyTaskFactory {
                 definition.cacheLocationRef(), collectionSettings(definition, definition.cachePolicy().enabled())));
         if (definition.classificationEnabled()) steps.add(createClassification(definition));
         return steps;
-    }
-
-    static List<TaskStep> legacyClassificationSteps(AutoClassifyDefinition definition) {
-        List<TaskStep> classificationSteps = new ArrayList<>();
-        for (AutoClassifyAreaDefinition area : definition.classificationAreas()) {
-            Map<String, String> scan = new LinkedHashMap<>();
-            scan.put(ConfigValidator.ALLOW_EMPTY_CONTAINER_SCAN, "true");
-            List<TaskStep> preResolveSteps = List.of(TaskFlowTemplates.refreshMarkerContainers(
-                    UUID.randomUUID(), area.categoryZoneRef()));
-            classificationSteps.addAll(
-                    TaskFlowTemplates.sortByCategoryZone(
-                            definition.cacheLocationRef(),
-                            area.categoryZoneRef(),
-                            scan,
-                            preResolveSteps,
-                            false
-                    )
-            );
-        }
-        var remainders = definition.remainderPolicy();
-        if (definition.kind() == Kind.COMBINED && remainders.unclassifiableEnabled()) {
-            classificationSteps.add(routeRemainder(definition,
-                    remainders.unclassifiableDestinationRef(),
-                    ClassificationRemainderPolicy.UNCLASSIFIABLE));
-        }
-        classificationSteps.addAll(classificationOverflowSteps(definition));
-        classificationSteps.addAll(TaskFlowTemplates.reconcileInventory(
-                definition.cacheLocationRef(), Map.of(), false
-        ));
-        var boxWarehouse = definition.cleanupPolicy().emptyBoxWarehouse();
-        if (boxWarehouse != null && boxWarehouse.enabled()) {
-            classificationSteps.add(TaskStep.action(UUID.randomUUID(),
-                    EmptyBoxWarehousePolicy.SETTLE_MODULE, Map.of()));
-        }
-        return classificationSteps;
     }
 
     static TaskStep pickupStep(AutoClassifyDefinition definition, UUID id) {

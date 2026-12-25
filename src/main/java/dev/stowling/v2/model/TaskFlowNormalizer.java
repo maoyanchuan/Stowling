@@ -1,6 +1,6 @@
 package dev.stowling.v2.model;
 
-import dev.stowling.v2.category.UnstackableCategoryRule;
+import dev.stowling.v2.category.CategoryRuleRegistry;
 import dev.stowling.v2.config.ConfigValidator;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -112,7 +112,7 @@ public final class TaskFlowNormalizer {
         areas.forEach(area -> selected.add(area.categoryZoneRef()));
         var existing = zones.stream()
                 .filter(zone -> zone.bindings().stream().anyMatch(binding ->
-                        UnstackableCategoryRule.ID.equals(binding.ruleId())
+                        CategoryRuleRegistry.UNSTACKABLE.equals(binding.ruleId())
                                 && bounds.contains(binding.storageArea())
                                 && binding.storageArea().contains(bounds)))
                 .filter(zone -> selected.contains(layoutReference(zone.id()))
@@ -127,7 +127,7 @@ public final class TaskFlowNormalizer {
             UUID bindingId = UUID.nameUUIDFromBytes((zoneId + ":binding")
                     .getBytes(StandardCharsets.UTF_8));
             var binding = new CategoryBindingDefinition(bindingId, bounds, bounds,
-                    UnstackableCategoryRule.ID);
+                    CategoryRuleRegistry.UNSTACKABLE);
             zones.add(new CategoryZoneDefinition(zoneId,
                     uniqueName(region.name() + " 不可堆叠", zoneNames), List.of(binding)));
         }

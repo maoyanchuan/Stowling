@@ -5,7 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import dev.stowling.v2.category.UnstackableCategoryRule;
+import dev.stowling.v2.category.CategoryRuleRegistry;
 import dev.stowling.v2.config.ConfigValidator;
 import java.util.ArrayList;
 import java.util.List;
@@ -73,9 +73,45 @@ class AutoClassifyTaskFactoryTest {
         }
     }
 
+    static List<TaskStep> legacyClassificationSteps(AutoClassifyDefinition definition) {
+        List<TaskStep> classificationSteps = new ArrayList<>();
+        for (AutoClassifyAreaDefinition area : definition.classificationAreas()) {
+            Map<String, String> scan = new java.util.LinkedHashMap<>();
+            scan.put(ConfigValidator.ALLOW_EMPTY_CONTAINER_SCAN, "true");
+            List<TaskStep> preResolveSteps = List.of(TaskFlowTemplates.refreshMarkerContainers(
+                    UUID.randomUUID(), area.categoryZoneRef()));
+            classificationSteps.addAll(
+                    TaskFlowTemplates.sortByCategoryZone(
+                            definition.cacheLocationRef(),
+                            area.categoryZoneRef(),
+                            scan,
+                            preResolveSteps,
+                            false
+                    )
+            );
+        }
+        var remainders = definition.remainderPolicy();
+        if (definition.kind() == AutoClassifyDefinition.Kind.COMBINED && remainders.unclassifiableEnabled()) {
+            classificationSteps.add(TaskStep.action(UUID.randomUUID(), ClassificationRemainderPolicy.MODULE, Map.of(
+                    ConfigValidator.CACHE_LOCATION_REF, definition.cacheLocationRef(),
+                    ConfigValidator.TARGET_REF, remainders.unclassifiableDestinationRef(),
+                    ClassificationRemainderPolicy.KIND, ClassificationRemainderPolicy.UNCLASSIFIABLE)));
+        }
+        classificationSteps.addAll(AutoClassifyTaskFactory.classificationOverflowSteps(definition));
+        classificationSteps.addAll(TaskFlowTemplates.reconcileInventory(
+                definition.cacheLocationRef(), Map.of(), false
+        ));
+        var boxWarehouse = definition.cleanupPolicy().emptyBoxWarehouse();
+        if (boxWarehouse != null && boxWarehouse.enabled()) {
+            classificationSteps.add(TaskStep.action(UUID.randomUUID(),
+                    EmptyBoxWarehousePolicy.SETTLE_MODULE, Map.of()));
+        }
+        return classificationSteps;
+    }
+
     private static TaskDefinition legacyTask(TaskDefinition task, AutoClassifyDefinition owner) {
         var steps = task.id().equals(owner.id()) ? AutoClassifyTaskFactory.legacyCollectionSteps(owner)
-                : AutoClassifyTaskFactory.legacyClassificationSteps(owner);
+                : legacyClassificationSteps(owner);
         return new TaskDefinition(task.id(), task.name(), task.priority(), task.repeatWhenIdle(), steps,
                 task.interruptionMode(), task.interruptionTaskRef(), task.defaultInterruptionFlow(),
                 task.requeueAfterInterruption(), task.folderId(), task.cleanupPolicy());
@@ -114,13 +150,11 @@ class AutoClassifyTaskFactoryTest {
         assertNull(updated.unstackableRegionRef());
         assertEquals(List.of(new AutoClassifyAreaDefinition(layoutRef)),
                 updated.classificationAreas());
-        assertEquals(UnstackableCategoryRule.ID, binding.ruleId());
+        assertEquals(CategoryRuleRegistry.UNSTACKABLE, binding.ruleId());
         assertEquals(new AreaBounds(10, 64, 0, 12, 65, 1), binding.storageArea());
         assertTrue(AutoClassifyDefinition.isClassificationRound(steps));
         assertEquals(List.of(ResourceReference.parse(layoutRef)),
                 ContainerCacheRefresh.readTargets(steps.getFirst().parameters()));
-        var runnable = AutoClassifyTaskFactory.runnable(migrated.tasks().get(1), updated, Map.of());
-        assertEquals(overflowRef, TaskCleanupRouting.fromSteps(runnable.steps()).robotWarehouse().encode());
         ConfigValidator.requireValid(migrated);
         assertEquals(migrated, TaskFlowNormalizer.normalize(migrated));
 
@@ -144,33 +178,6 @@ class AutoClassifyTaskFactoryTest {
         var migratedOverlap = TaskFlowNormalizer.normalize(withOverlap);
         assertEquals(List.of(ordinaryZone, layout), migratedOverlap.categoryZones());
         ConfigValidator.requireValid(migratedOverlap);
-    }
-
-    @Test
-    void overflowIsBoundOnlyToTheRunnableClassificationGoal() {
-        AutoClassifyDefinition original = definition(true);
-        assertFalse(original.overflowEnabled());
-        String destination = "warehouse:" + UUID.randomUUID();
-        var enabled = new AutoClassifyDefinition(original.id(), original.name(), original.enabled(),
-                original.collectionEnabled(), original.classificationEnabled(),
-                original.detectionCoordinateRef(), original.pickupRadius(), original.cacheLocationRef(),
-                original.classificationAreas(), original.collectionPriority(), true,
-                original.cleanupPolicy(), null, destination);
-        List<TaskDefinition> tasks = AutoClassifyTaskFactory.tasks(enabled, List.of());
-        var classify = tasks.get(1);
-        assertTrue(AutoClassifyDefinition.isClassificationRound(classify.steps()));
-        assertFalse(TaskCleanupRouting.fromSteps(classify.steps()).enabled());
-        var runnable = AutoClassifyTaskFactory.runnable(classify, enabled, Map.of());
-        assertTrue(AutoClassifyDefinition.isClassificationRound(runnable.steps()));
-        assertEquals(destination, TaskCleanupRouting.fromSteps(runnable.steps()).robotWarehouse().encode());
-        var disabled = AutoClassifyTaskFactory.tasks(original, List.of()).get(1);
-        assertFalse(TaskCleanupRouting.fromSteps(AutoClassifyTaskFactory.runnable(
-                disabled, original, Map.of()).steps()).enabled());
-        AppConfig config = new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION, List.of(), tasks,
-                List.of(), List.of(), List.of(), List.of(), List.of(enabled));
-        AppConfig normalized = TaskFlowNormalizer.normalize(config);
-        assertEquals(tasks, normalized.tasks());
-        assertEquals(normalized, TaskFlowNormalizer.normalize(normalized));
     }
 
     @Test
@@ -439,32 +446,6 @@ class AutoClassifyTaskFactoryTest {
         assertEquals(TaskStepKind.ACTION, returnAction.kind());
         assertEquals(ConfigValidator.RETURN_MANAGED_ITEMS_TO_CACHE, returnAction.moduleId());
         assertTrue(returnAction.parameters().containsKey(ConfigValidator.REGION_REF));
-    }
-
-    @Test
-    void expandedSavesFoldOnlyWhenAllNestedStepsStillMatch() {
-        var owner = definition(false);
-        var generated = AutoClassifyTaskFactory.tasks(owner, List.of());
-        for (var task : generated.subList(0, 2)) {
-            var saved = legacyTask(task, owner);
-            var runnable = AutoClassifyTaskFactory.runnable(saved, owner, Map.of());
-            assertEquals(task.steps().size(), runnable.steps().size());
-            assertEquals(saved.steps().getFirst().id(), runnable.steps().getFirst().id());
-            if (task.id().equals(owner.id())) {
-                assertEquals(saved.steps().getLast(), runnable.steps().getLast());
-                assertEquals(task.steps().getFirst().parameters(), runnable.steps().getFirst().parameters());
-            } else {
-                assertTrue(AutoClassifyDefinition.isClassificationRound(runnable.steps()));
-            }
-            var custom = new ArrayList<>(saved.steps());
-            var branch = custom.get(1);
-            var body = new ArrayList<>(branch.steps());
-            body.removeLast();
-            custom.set(1, new TaskStep(branch.id(), branch.kind(), branch.moduleId(), branch.parameters(),
-                    body, branch.otherwise()));
-            var edited = new TaskDefinition(task.id(), task.name(), custom);
-            assertEquals(edited, AutoClassifyTaskFactory.runnable(edited, owner, Map.of()));
-        }
     }
 
     @Test

@@ -5,7 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import dev.stowling.domain.BlockPosition;
-import dev.stowling.v2.category.UnstackableCategoryRule;
+import dev.stowling.v2.category.CategoryRuleRegistry;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -53,7 +53,7 @@ class CategoryZoneTilerTest {
         var marker = new AreaBounds(0, -34, 56, 0, -34, 56);
         var storage = new AreaBounds(0, -37, 57, 1, -35, 57);
         var template = new CategoryBindingDefinition(UUID.randomUUID(), marker, storage,
-                UnstackableCategoryRule.ID);
+                CategoryRuleRegistry.UNSTACKABLE);
         var expansion = new CategoryZoneExpansionDefinition(
                 new AreaBounds(0, -37, 56, 25, -34, 57), CategoryZoneExpansionAxis.X_POSITIVE,
                 2, 1);

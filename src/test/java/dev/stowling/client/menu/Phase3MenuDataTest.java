@@ -4,12 +4,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import dev.stowling.automation.NavigationPort;
-import dev.stowling.automation.NavigationStatus;
 import dev.stowling.client.menu.TaskEditorData.RestockSource;
 import dev.stowling.client.menu.TaskEditorData.TaskType;
-import dev.stowling.domain.BlockPosition;
-import dev.stowling.schedule.StopOutcome;
 import dev.stowling.v2.config.ConfigStore;
 import dev.stowling.v2.control.AutoEatTask;
 import dev.stowling.v2.control.CoordinateRequest;
@@ -18,7 +14,6 @@ import dev.stowling.v2.control.TaskRequest;
 import dev.stowling.v2.control.TaskStepRequest;
 import dev.stowling.v2.control.V2ControlServiceImpl;
 import dev.stowling.v2.model.TaskPriority;
-import dev.stowling.v2.runtime.TaskRunManager;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
@@ -31,24 +26,7 @@ class Phase3MenuDataTest {
     private V2ControlServiceImpl controls() {
         var store = new ConfigStore(directory.resolve("phase3.json"));
         store.loadOrReset();
-        var runs = new TaskRunManager(new NavigationPort() {
-            public NavigationStatus start(BlockPosition target) {
-                return NavigationStatus.NAVIGATING;
-            }
-
-            public NavigationStatus status(BlockPosition target) {
-                return NavigationStatus.NAVIGATING;
-            }
-
-            public void cancel() {
-                // No game client in this test.
-            }
-
-            public StopOutcome requestStop() {
-                return StopOutcome.CLEAN;
-            }
-        });
-        return new V2ControlServiceImpl(store, runs, List::of);
+        return new V2ControlServiceImpl(store, List::of);
     }
 
     @Test

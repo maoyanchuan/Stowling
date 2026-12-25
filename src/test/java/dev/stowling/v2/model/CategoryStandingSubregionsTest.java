@@ -1,13 +1,10 @@
 package dev.stowling.v2.model;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import dev.stowling.v2.runtime.modules.TaskRunWorkspace;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -115,20 +112,6 @@ class CategoryStandingSubregionsTest {
         assertEquals(new CategoryPositionDraft(6, 64, 2), moved.position());
         assertEquals(MARKERS.shift(4, 0, 0), moved.markerArea());
         assertEquals(5, moved.storageArea().firstX());
-    }
-
-    @Test
-    void runKindSelectsTheClassificationBaselineWithoutAnExecutionSwitch() {
-        var workspace = new TaskRunWorkspace();
-        var zone = zone(plan(true), false);
-        assertEquals(1, CategoryStandingSubregions.segments(zone,
-                workspace.classificationTask()).size());
-        workspace.configureClassificationTask(true);
-        assertEquals(2, CategoryStandingSubregions.segments(zone,
-                workspace.classificationTask()).size());
-        workspace.configureClassificationTask(false);
-        assertEquals(1, CategoryStandingSubregions.segments(zone,
-                workspace.classificationTask()).size());
     }
 
     private static CategoryStandingPlan plan(boolean enabled) {

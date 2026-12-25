@@ -1,13 +1,13 @@
 package dev.stowling.v2.model;
 
 import dev.stowling.v2.config.ConfigValidator;
-import dev.stowling.v2.runtime.modules.TaskModuleIds;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
+/** Compatibility templates for loading and saving existing task definitions. */
 public final class TaskFlowTemplates {
     public static final String CONDITION = "condition";
     public static final String NEGATE = "negate";
@@ -452,7 +452,7 @@ public final class TaskFlowTemplates {
     public static TaskStep returnManagedItems(String cacheLocationRef) {
         return TaskStep.action(
                 UUID.randomUUID(),
-                TaskModuleIds.RETURN_MANAGED_ITEMS_TO_CACHE,
+                "RETURN_MANAGED_ITEMS_TO_CACHE",
                 Map.of(cacheLocationKey(cacheLocationRef), cacheLocationRef)
         );
     }

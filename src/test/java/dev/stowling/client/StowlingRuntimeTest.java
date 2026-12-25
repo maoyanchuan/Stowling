@@ -66,12 +66,12 @@ class StowlingRuntimeTest {
     }
 
     private static StowlingRuntime runtimeWithSelection(Supplier<AreaBounds> reader) {
-        return new StowlingRuntime(null, null, null, null, null, reader, List.of(), List.of());
+        return new StowlingRuntime(null, null, reader, List.of(), List.of());
     }
 
     private static StowlingRuntime loadRuntime(Path directory) {
         var configuration = StartupConfiguration.load(directory);
-        return new StowlingRuntime(null, null, null, null, null, null,
+        return new StowlingRuntime(null, null, null,
                 configuration.issues(), List.of());
     }
 }

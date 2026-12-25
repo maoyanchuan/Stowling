@@ -1,8 +1,6 @@
 package dev.stowling.v2.model;
 
 import java.time.Instant;
-import java.time.LocalDate;
-import java.time.LocalTime;
 import java.time.ZoneId;
 import java.util.Objects;
 
@@ -52,32 +50,5 @@ public record TaskSchedule(Mode mode, String time, String zoneId, Integer interv
         }
         long anchor = now.getEpochSecond() + (now.getNano() == 0 ? 0 : 1);
         return new TaskSchedule(mode, null, null, intervalMinutes, anchor);
-    }
-
-    public Instant nextAfter(Instant instant) {
-        if (mode == Mode.INTERVAL) {
-            long interval = intervalMinutes * 60L;
-            long elapsed = Math.subtractExact(instant.getEpochSecond(), anchorEpochSecond);
-            long occurrences = Math.max(0L, Math.floorDiv(elapsed, interval)) + 1;
-            return Instant.ofEpochSecond(Math.addExact(anchorEpochSecond,
-                    Math.multiplyExact(occurrences, interval)));
-        }
-        if (mode != Mode.DAILY) {
-            throw new IllegalStateException("手动任务没有定时时间");
-        }
-        ZoneId zone = ZoneId.of(zoneId);
-        LocalTime localTime = LocalTime.parse(time);
-        LocalDate date = instant.atZone(zone).toLocalDate();
-        while (true) {
-            var local = date.atTime(localTime);
-            var offsets = zone.getRules().getValidOffsets(local);
-            if (!offsets.isEmpty()) {
-                Instant candidate = local.toInstant(offsets.getFirst());
-                if (candidate.isAfter(instant)) {
-                    return candidate;
-                }
-            }
-            date = date.plusDays(1);
-        }
     }
 }

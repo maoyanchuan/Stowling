@@ -2,7 +2,6 @@ package dev.stowling.v2.control;
 
 import dev.stowling.control.InventoryInfo;
 import dev.stowling.v2.category.CategoryRuleRegistry;
-import dev.stowling.v2.category.UnstackableCategoryRule;
 import dev.stowling.v2.config.ConfigStore;
 import dev.stowling.v2.config.ConfigValidator;
 import dev.stowling.v2.config.V2ConfigSnapshot;
@@ -41,13 +40,11 @@ import dev.stowling.v2.model.TaskStepKind;
 import dev.stowling.v2.model.TaskTriggerDefinition;
 import dev.stowling.v2.module.TaskModuleCatalog;
 import dev.stowling.v2.runtime.MaterialHistory;
-import dev.stowling.v2.runtime.TaskRunManager;
 import dev.stowling.v2.runtime.TaskRunSnapshot;
 import java.time.Instant;
 import dev.stowling.v2.scan.CategoryScanDefinition;
-import dev.stowling.v2.scan.CategoryScanEngine;
+import dev.stowling.v2.scan.SavedCategoryLayout;
 import dev.stowling.v2.scan.CategoryScanResult;
-import dev.stowling.v2.scan.CategoryScanSnapshot;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -57,32 +54,35 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
-import java.util.function.BiFunction;
 import java.util.function.Supplier;
 
 public final class V2ControlServiceImpl implements V2ControlService {
     private dev.stowling.v2.config.StorageSettingsStore storageSettings;
     private final ConfigStore configs;
-    private final TaskRunManager runs;
+    private java.util.function.Function<String, String> itemIcons = model -> "";
+
+    private final SyncVersionTracker versions = new SyncVersionTracker();
+    private final MaterialHistory history = new MaterialHistory();
+    private final dev.stowling.v2.runtime.TaskDiagnosticLog diagnostics =
+            new dev.stowling.v2.runtime.TaskDiagnosticLog();
+
     private final Supplier<List<InventoryInfo>> inventory;
     private final String configurationNotice;
-    private java.util.function.Function<Boolean, dev.stowling.inventory.WarehouseInventory> warehouse;
     private CoordinateDirectory cachedDirectory;
-    private BiFunction<AreaBounds, String, CategoryScanSnapshot> categoryScanner;
     private final dev.stowling.v2.scan.CategoryScanDiagnosticLog scanDiagnostics;
-    private Map<String, String> scanVersions = Map.of();
+    private java.util.function.Function<Boolean, dev.stowling.inventory.WarehouseInventory> warehouse;
 
-    public V2ControlServiceImpl withCategoryScanner(java.util.function.Function<AreaBounds,
-            dev.stowling.v2.scan.CategoryScanSnapshot> scanner, Map<String, String> versions) {
-        Objects.requireNonNull(scanner);
-        return withCategoryScanner((area, dimension) -> scanner.apply(area), versions);
+    private static IllegalStateException unavailable() {
+        return new IllegalStateException("任务尚未接入，暂时无法启动");
     }
 
-    public V2ControlServiceImpl withCategoryScanner(BiFunction<AreaBounds, String, CategoryScanSnapshot> scanner,
-            Map<String, String> versions) {
-        categoryScanner = Objects.requireNonNull(scanner);
-        scanVersions = Map.copyOf(versions);
-        return this;
+    public void setItemIcons(java.util.function.Function<String, String> icons) {
+        itemIcons = Objects.requireNonNull(icons);
+    }
+
+    @Override
+    public String playerItemIcon(String model) {
+        return itemIcons.apply(model);
     }
 
     @Override
@@ -100,11 +100,6 @@ public final class V2ControlServiceImpl implements V2ControlService {
         return scanDiagnostics.get(id);
     }
 
-    public V2ControlServiceImpl withCategoryScanner(java.util.function.Function<AreaBounds,
-            dev.stowling.v2.scan.CategoryScanSnapshot> scanner) {
-        return withCategoryScanner(scanner, Map.of());
-    }
-
     @Override
     public dev.stowling.v2.scan.CategoryScanResult scanCategoryZone(AreaBounds area,
             dev.stowling.v2.scan.CategoryScanDefinition scan,
@@ -114,76 +109,17 @@ public final class V2ControlServiceImpl implements V2ControlService {
 
     @Override
     public dev.stowling.v2.scan.CategoryScanResult scanCategoryZone(CategoryScanRequest request) {
-        if (request.supportSelectionOnly()) {
-            var scan = request.scan();
-            dev.stowling.v2.scan.SupportBlockSelection selection;
-            try {
-                if (!CategoryScanEngine.sameArea(request.area(), scan.area())) {
-                    throw new V2ValidationException("选区已改变，请重新扫描");
-                }
-                if (categoryScanner == null) throw new V2ValidationException("当前未连接游戏扫描服务");
-                var world = categoryScanner.apply(scan.area(), scan.dimension());
-                selection = dev.stowling.v2.scan.SupportBlockSelection.inspect(world, scan, request.categoryOptions(),
-                        request.supportBlockAssignments(), request.supportBlockIds());
-            } catch (IllegalArgumentException | IllegalStateException e) {
-                selection = dev.stowling.v2.scan.SupportBlockSelection.unavailable(scan, request.categoryOptions(),
-                        request.supportBlockAssignments(), request.supportBlockIds(), e.getMessage());
-            }
-            return new CategoryScanResult(scan, List.of(), null, List.of(), null, null, selection);
-        }
-        return performCategoryScan(request, request.scan() == null ? "PREVIEW" : "CONFIRM");
+        throw new IllegalStateException("扫描模块尚未接入，暂时无法现场扫描");
     }
 
-    private dev.stowling.v2.scan.CategoryScanResult performCategoryScan(CategoryScanRequest request,
-            String operation) {
-        var area = request.area();
-        var scan = request.scan();
-        var options = request.categoryOptions();
-        var capture = scanDiagnostics.begin(operation, area, scan, options, scanVersions);
-        dev.stowling.v2.scan.CategoryScanResult result = null;
-        RuntimeException failure = null;
-        try {
-            dev.stowling.v2.scan.CategoryScanDefinition.validateArea(area);
-            if (categoryScanner == null) throw new V2ValidationException("当前未连接游戏扫描服务");
-            var world = categoryScanner.apply(area, scan == null ? null : scan.dimension());
-            capture.observe(world);
-            if (scan == null) {
-                result = dev.stowling.v2.scan.CategoryScanEngine.preview(world, options, capture::stage,
-                        request.supportBlockAssignments(), request.previousScan());
-            } else if (Boolean.TRUE.equals(request.refreshMarkers())) {
-                result = dev.stowling.v2.scan.CategoryScanEngine.refresh(world, scan, options, capture::stage,
-                        request.supportBlockAssignments());
-            } else {
-                result = dev.stowling.v2.scan.CategoryScanEngine.evaluate(world, scan, options, capture::stage,
-                        List.of(), request.supportBlockAssignments());
-            }
-            result = new dev.stowling.v2.scan.CategoryScanResult(result.scan(), result.bindings(),
-                    capture.id(), result.detectedSupportBlockIds(), result.refreshSummary(), result.stationPreservation(),
-                    dev.stowling.v2.scan.SupportBlockSelection.inspect(world, result.scan(), options,
-                            request.supportBlockAssignments(), request.supportBlockIds()).afterVerification(result.scan()));
-            result.supportBlockSelection().checkPreviousColumns(request.previousScan(), request.supportBlockAssignments());
-            return result;
-        } catch (RuntimeException exception) {
-            failure = exception;
-            throw exception;
-        } finally {
-            var summary = capture.finish(result, failure);
-            runs.diagnostics().append(capture.id(), "SCAN", "", "CATEGORY_SCAN", "STATE",
-                    operation, "扫描日志 " + capture.id() + "：" + summary.state()
-                            + "；" + summary.validSlices() + " / " + summary.totalSlices() + " 片有效",
-                    summary.elapsedMillis(), false);
-        }
-    }
     private final CategoryRuleRegistry categoryRules =
             CategoryRuleRegistry.standard();
 
     public V2ControlServiceImpl(
             ConfigStore configs,
-            TaskRunManager runs,
             Supplier<List<InventoryInfo>> inventory
     ) {
         this.configs = Objects.requireNonNull(configs, "configs");
-        this.runs = Objects.requireNonNull(runs, "runs");
         this.inventory = Objects.requireNonNull(inventory, "inventory");
         scanDiagnostics = new dev.stowling.v2.scan.CategoryScanDiagnosticLog(
                 () -> syncVersions().changed(SyncVersionTracker.Domain.SCANS));
@@ -192,52 +128,6 @@ public final class V2ControlServiceImpl implements V2ControlService {
         this.configurationNotice = usesUnstackableCompatibility(config)
                 ? "已载入旧版不可堆叠分类设置，可以继续使用已有的储存范围和任务。"
                 : null;
-        runs.configureMarkerRefresh(this::refreshBeforeClassification);
-        runs.refreshTriggers(config);
-    }
-
-    // Called on the client thread, before a classification flow starts. Use only the store lock here:
-    // HTTP updates may hold the service lock while waiting for the client thread.
-    private CategoryZoneDefinition refreshBeforeClassification(UUID runId, CategoryZoneDefinition queuedZone) {
-        synchronized (configs) {
-            var current = configs.read();
-            var zone = current.config().categoryZones().stream()
-                    .filter(value -> value.id().equals(queuedZone.id())).findFirst().orElse(null);
-            if (zone == null) {
-                logSkippedRefresh(runId, queuedZone, "该分类区已从配置中删除");
-                return queuedZone;
-            }
-            var scan = zone.scan();
-            if (scan == null || !CategoryScanDefinition.BEFORE_TASK.equals(scan.markerRefreshMode())) return zone;
-
-            CategoryScanResult refreshed;
-            try {
-                if (categoryScanner == null) throw new IllegalStateException("当前未连接游戏扫描服务");
-                var world = categoryScanner.apply(scan.area(), scan.dimension());
-                refreshed = CategoryScanEngine.refresh(world, scan, zone.categoryOptions(), (stage, data) -> {},
-                        zone.supportBlockAssignments());
-            } catch (RuntimeException e) {
-                logSkippedRefresh(runId, zone, "选区未完整加载或不可用：" + e.getMessage());
-                return zone;
-            }
-            if (refreshed.bindings().isEmpty()) {
-                logSkippedRefresh(runId, zone, "现场核对后无有效绑定");
-                return zone;
-            }
-            if (scan.equals(refreshed.scan()) && zone.bindings().equals(refreshed.bindings())) return zone;
-            var replacement = new CategoryZoneDefinition(zone.id(), zone.name(), refreshed.bindings(),
-                    zone.expansion(), zone.categoryOptions(), zone.overallArea(), refreshed.scan(), zone.supportBlockAssignments());
-            var saved = replaceCategoryZone(current, replacement);
-            runs.diagnostics().append(runId, "TASK", "", "CATEGORY_SCAN", "RESULT", "BEFORE_TASK",
-                    zone.name() + " 展示物已更新并保存，本次使用 " + replacement.bindings().size() + " 个有效绑定",
-                    0, false);
-            return requireCategoryZone(saved.config(), zone.id());
-        }
-    }
-
-    private void logSkippedRefresh(UUID runId, CategoryZoneDefinition zone, String reason) {
-        runs.diagnostics().append(runId, "TASK", "", "CATEGORY_SCAN", "WARN", "BEFORE_TASK",
-                zone.name() + " 跳过展示物自动更新，沿用已保存绑定。" + reason, 0, false);
     }
 
     private static boolean usesUnstackableCompatibility(AppConfig config) {
@@ -245,7 +135,7 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 .filter(zone -> zone.categoryOptions() == null
                         || !"unstackable".equals(zone.categoryOptions().recognitionMode()))
                 .flatMap(zone -> zone.bindings().stream())
-                .anyMatch(binding -> UnstackableCategoryRule.ID.equals(binding.ruleId()))
+                .anyMatch(binding -> CategoryRuleRegistry.UNSTACKABLE.equals(binding.ruleId()))
                 || config.tasks().stream().anyMatch(task -> hasUnstackableStep(task.steps()));
     }
 
@@ -256,36 +146,18 @@ public final class V2ControlServiceImpl implements V2ControlService {
                         || hasUnstackableStep(step.otherwise()));
     }
 
-    public V2ControlServiceImpl(ConfigStore configs, TaskRunManager runs,
+    public V2ControlServiceImpl(ConfigStore configs,
             Supplier<List<InventoryInfo>> inventory,
             dev.stowling.v2.config.StorageSettingsStore storageSettings) {
-        this(configs, runs, inventory);
+        this(configs, inventory);
         this.storageSettings = storageSettings;
     }
 
-    public V2ControlServiceImpl(ConfigStore configs, TaskRunManager runs,
-            Supplier<List<InventoryInfo>> inventory,
+    public V2ControlServiceImpl(ConfigStore configs, Supplier<List<InventoryInfo>> inventory,
             dev.stowling.v2.config.StorageSettingsStore settings,
-            Supplier<dev.stowling.inventory.WarehouseInventory> warehouse) {
-        this(configs, runs, inventory, settings, force -> warehouse.get());
-        Objects.requireNonNull(warehouse);
-    }
-
-    public V2ControlServiceImpl(ConfigStore configs, TaskRunManager runs,
-            Supplier<List<InventoryInfo>> inventory, dev.stowling.v2.config.StorageSettingsStore settings,
             java.util.function.Function<Boolean, dev.stowling.inventory.WarehouseInventory> warehouse) {
-        this(configs, runs, inventory, settings);
+        this(configs, inventory, settings);
         this.warehouse = Objects.requireNonNull(warehouse);
-    }
-
-    @Override
-    public SyncVersionTracker syncVersions() {
-        return runs.syncVersions();
-    }
-
-    @Override
-    public void checkExternalConfig() {
-        configs.checkExternalChanges();
     }
 
     @Override
@@ -299,6 +171,16 @@ public final class V2ControlServiceImpl implements V2ControlService {
     }
 
     @Override
+    public SyncVersionTracker syncVersions() {
+        return versions;
+    }
+
+    @Override
+    public void checkExternalConfig() {
+        configs.checkExternalChanges();
+    }
+
+    @Override
     public dev.stowling.v2.config.StorageSettingsStore.Snapshot storageSettings() {
         return storageSettings.read();
     }
@@ -306,10 +188,6 @@ public final class V2ControlServiceImpl implements V2ControlService {
     @Override
     public synchronized dev.stowling.v2.config.StorageSettingsStore.Snapshot saveStorageSettings(
             String revision, dev.stowling.v2.model.StorageAutomationSettings settings) {
-        if (runs.busy() && runs.status().map(value -> value.state()
-                != dev.stowling.v2.runtime.TaskRunState.INTERRUPTION_FAILED).orElse(false)) {
-            throw new IllegalArgumentException("请等待当前任务结束后修改全局储存配置");
-        }
         var points = configs.read().config().coordinates();
         Set<UUID> ids = points.stream().map(CoordinatePoint::id)
                 .collect(java.util.stream.Collectors.toSet());
@@ -343,10 +221,7 @@ public final class V2ControlServiceImpl implements V2ControlService {
 
     @Override
     public synchronized StatusResponse status() {
-        String state = runs.status()
-                .map(run -> run.state().name())
-                .orElse("IDLE");
-        return new StatusResponse(state, Instant.now(), configurationNotice);
+        return new StatusResponse("IDLE", Instant.now(), configurationNotice);
     }
 
     @Override
@@ -356,18 +231,14 @@ public final class V2ControlServiceImpl implements V2ControlService {
 
     @Override
     public PlayerInventoryResponse playerInventory() {
-        return runs.playerInventory();
-    }
-
-    @Override
-    public String playerItemIcon(String model) {
-        return runs.playerItemIcon(model);
+        return new PlayerInventoryResponse("", false, false, false,
+                List.of(), List.of(), Set.of(), Map.of());
     }
 
     @Override
     public PlayerInventoryResponse setPlayerInventoryLocked(String revision, int slotIndex,
             boolean locked) {
-        return runs.setPlayerInventoryLocked(revision, slotIndex, locked);
+        throw new IllegalStateException("背包模块尚未接入，暂时无法更改锁定");
     }
 
     @Override
@@ -503,7 +374,6 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 current.config().coordinateCatalog()
         );
         V2ConfigSnapshot saved = configs.save(current.revision(), updated);
-        runs.refreshTriggers(saved.config());
         return coordinateResponse(saved);
     }
 
@@ -539,7 +409,6 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 current.config().coordinateCatalog()
         );
         V2ConfigSnapshot saved = configs.save(current.revision(), updated);
-        runs.refreshTriggers(saved.config());
         return coordinateResponse(saved);
     }
 
@@ -599,7 +468,6 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 current.config().coordinateCatalog().remove(reference.encode())
         );
         V2ConfigSnapshot saved = configs.save(current.revision(), updated);
-        runs.refreshTriggers(saved.config());
         return coordinateResponse(saved);
     }
 
@@ -1033,7 +901,6 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 tasks, config.regions(), config.categoryZones(), triggers, config.taskFolders(),
                 config.autoClassifyTasks(), config.coordinateCatalog());
         V2ConfigSnapshot saved = configs.save(current.revision(), updated);
-        runs.refreshTriggers(saved.config());
         return autoEatResponse(saved, task.id());
     }
 
@@ -1043,8 +910,8 @@ public final class V2ControlServiceImpl implements V2ControlService {
     ) {
         V2ConfigSnapshot current = configs.read();
         requireRevision(current, request.revision());
-        if (requireAutoEat(current, id).settings().enabled() == enabled) {
-            if (!enabled) runs.cancelTask(id);
+        if (enabled) throw unavailable();
+        if (!requireAutoEat(current, id).settings().enabled()) {
             return autoEatResponse(current, id);
         }
         AppConfig config = current.config();
@@ -1057,8 +924,6 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 config.tasks(), config.regions(), config.categoryZones(), triggers,
                 config.taskFolders(), config.autoClassifyTasks(), config.coordinateCatalog());
         V2ConfigSnapshot saved = configs.save(current.revision(), updated);
-        runs.refreshTriggers(saved.config());
-        if (!enabled) runs.cancelTask(id);
         return autoEatResponse(saved, id);
     }
 
@@ -1067,9 +932,6 @@ public final class V2ControlServiceImpl implements V2ControlService {
         V2ConfigSnapshot current = configs.read();
         requireRevision(current, request.revision());
         requireAutoEat(current, id);
-        if (runs.hasPendingTask(id)) {
-            throw new IllegalStateException("请先取消或等待本次进食任务结束");
-        }
         deleteTask(id, request);
         return autoEatResponse(configs.read(), null);
     }
@@ -1164,7 +1026,6 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 current.config().coordinateCatalog()
         );
         V2ConfigSnapshot saved = configs.save(current.revision(), updated);
-        runs.refreshTriggers(saved.config());
         return new AutoClassifyTaskResponse(
                 saved.revision(),
                 autoView(definition, saved.config())
@@ -1269,7 +1130,6 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 current.config().coordinateCatalog()
         );
         V2ConfigSnapshot saved = configs.save(current.revision(), updated);
-        runs.refreshTriggers(saved.config());
         return new AutoClassifyTaskResponse(
                 saved.revision(),
                 autoView(replacement, saved.config())
@@ -1283,50 +1143,8 @@ public final class V2ControlServiceImpl implements V2ControlService {
     ) {
         V2ConfigSnapshot current = configs.read();
         requireRevision(current, request.revision());
-        AutoClassifyDefinition existing = requireAutoClassify(
-                current.config(),
-                id
-        );
-        if (existing.kind() == Kind.CLASSIFICATION) {
-            runs.startOnce(requireTask(current.config(), id), current.config());
-            return new AutoClassifyTaskResponse(current.revision(),
-                    autoView(existing, current.config()));
-        }
-        AutoClassifyDefinition enabled = withEnabled(existing, true);
-        List<TaskTriggerDefinition> triggers = new ArrayList<>(
-                current.config().triggers().stream()
-                        .filter(trigger -> !AutoClassifyTaskFactory.ownedTriggerIds(
-                                List.of(existing)
-                        ).contains(trigger.id()))
-                        .toList()
-        );
-        triggers.addAll(AutoClassifyTaskFactory.triggers(
-                enabled,
-                triggers.stream().map(TaskTriggerDefinition::name).toList()
-        ));
-        AppConfig updated = new AppConfig(
-                AppConfig.CURRENT_SCHEMA_VERSION,
-                current.config().coordinates(),
-                current.config().tasks(),
-                current.config().regions(),
-                current.config().categoryZones(),
-                triggers,
-                current.config().taskFolders(),
-                current.config().autoClassifyTasks().stream()
-                        .map(item -> item.id().equals(id) ? enabled : item)
-                        .toList(),
-                        current.config().coordinateCatalog()
-        );
-        V2ConfigSnapshot saved = configs.save(current.revision(), updated);
-        runs.refreshTriggers(saved.config());
-        if (enabled.kind() == Kind.COMBINED && enabled.classificationEnabled()) {
-            TaskDefinition classification = requireTask(saved.config(), enabled.classificationTaskId());
-            runs.start(classification, saved.config(), TaskPriority.BACKGROUND);
-        }
-        return new AutoClassifyTaskResponse(
-                saved.revision(),
-                autoView(enabled, saved.config())
-        );
+        requireAutoClassify(current.config(), id);
+        throw unavailable();
     }
 
     @Override
@@ -1341,7 +1159,6 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 id
         );
         if (existing.kind() == Kind.CLASSIFICATION) {
-            runs.cancelTask(id);
             return new AutoClassifyTaskResponse(current.revision(),
                     autoView(existing, current.config()));
         }
@@ -1365,10 +1182,6 @@ public final class V2ControlServiceImpl implements V2ControlService {
                         current.config().coordinateCatalog()
         );
         V2ConfigSnapshot saved = configs.save(current.revision(), updated);
-        synchronized (runs) {
-            runs.refreshTriggers(saved.config());
-            if (existing.kind() == Kind.PICKUP) runs.cancelTask(id);
-        }
         return new AutoClassifyTaskResponse(
                 saved.revision(),
                 autoView(disabled, saved.config())
@@ -1389,13 +1202,6 @@ public final class V2ControlServiceImpl implements V2ControlService {
         Set<UUID> taskIds = AutoClassifyTaskFactory.ownedTaskIds(
                 List.of(existing)
         );
-        for (UUID taskId : taskIds) {
-            if (runs.hasPendingTask(taskId)) {
-                throw new IllegalStateException(
-                        "自动分类仍有活动或排队任务，请先取消或等待收尾完成"
-                );
-            }
-        }
         requireAutoTaskUnused(current.config(), existing, taskIds);
         Set<UUID> triggerIds = AutoClassifyTaskFactory.ownedTriggerIds(
                 List.of(existing)
@@ -1418,7 +1224,6 @@ public final class V2ControlServiceImpl implements V2ControlService {
                         current.config().coordinateCatalog()
         );
         V2ConfigSnapshot saved = configs.save(current.revision(), updated);
-        runs.refreshTriggers(saved.config());
         return new AutoClassifyTaskResponse(
                 saved.revision(),
                 autoView(withEnabled(existing, false), saved.config())
@@ -1490,7 +1295,6 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 current.config().coordinateCatalog()
         );
         V2ConfigSnapshot saved = configs.save(current.revision(), updated);
-        runs.refreshTriggers(saved.config());
         TaskListResponse response = taskResponse(saved);
         return new TaskListResponse(
                 response.revision(),
@@ -1541,7 +1345,6 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 current.config().coordinateCatalog()
         );
         V2ConfigSnapshot saved = configs.save(current.revision(), updated);
-        runs.refreshTriggers(saved.config());
         return taskResponse(saved);
     }
 
@@ -1585,10 +1388,10 @@ public final class V2ControlServiceImpl implements V2ControlService {
             throw new V2NotFoundException("刷新缓存或自动合成补货任务不存在");
         }
 
+        if (enabled) throw unavailable();
         TaskTriggerDefinition trigger = scheduleForTask(config, id);
         if (trigger != null && trigger.enabled() != enabled) {
-            TaskSchedule schedule = enabled ? trigger.schedule().activate(null, Instant.now())
-                    : trigger.schedule();
+            TaskSchedule schedule = trigger.schedule();
             var replacement = TaskTriggerDefinition.scheduled(trigger.id(), trigger.name(), id,
                     schedule, enabled);
             List<TaskTriggerDefinition> triggers = config.triggers().stream()
@@ -1598,18 +1401,8 @@ public final class V2ControlServiceImpl implements V2ControlService {
                     triggers, config.taskFolders(), config.autoClassifyTasks(),
                     config.coordinateCatalog());
             snapshot = configs.save(snapshot.revision(), updated);
-            runs.refreshTriggers(snapshot.config());
         }
-        if (!enabled) {
-            runs.cancelTask(id);
-        } else if (trigger == null) {
-            runs.startOnce(task, config);
-        }
-        return new RefreshTaskRunResponse(snapshot.revision(), trigger != null && enabled,
-                runs.pendingTask(id).map(TaskRunSnapshot::state).orElse(null),
-                runs.triggerStatuses().stream().filter(status -> status.targetTaskId().equals(id))
-                        .map(status -> status.nextAt()).filter(Objects::nonNull)
-                        .findFirst().orElse(null));
+        return new RefreshTaskRunResponse(snapshot.revision(), false, null, null);
     }
 
     @Override
@@ -1652,7 +1445,6 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 current.config().coordinateCatalog()
         );
         V2ConfigSnapshot saved = configs.save(current.revision(), updated);
-        runs.refreshTriggers(saved.config());
         return taskResponse(saved);
     }
 
@@ -1700,7 +1492,6 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 current.config().coordinateCatalog()
         );
         V2ConfigSnapshot saved = configs.save(current.revision(), updated);
-        runs.refreshTriggers(saved.config());
         return taskTriggerResponse(saved);
     }
 
@@ -1749,7 +1540,6 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 current.config().coordinateCatalog()
         );
         V2ConfigSnapshot saved = configs.save(current.revision(), updated);
-        runs.refreshTriggers(saved.config());
         return taskTriggerResponse(saved);
     }
 
@@ -1775,7 +1565,6 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 current.config().coordinateCatalog()
         );
         V2ConfigSnapshot saved = configs.save(current.revision(), updated);
-        runs.refreshTriggers(saved.config());
         return taskTriggerResponse(saved);
     }
 
@@ -1790,86 +1579,83 @@ public final class V2ControlServiceImpl implements V2ControlService {
             TaskPriority priorityOverride
     ) {
         V2ConfigSnapshot current = configs.read();
-        TaskDefinition task = requireTask(current.config(), id);
-        return runs.start(task, current.config(), priorityOverride);
+        requireTask(current.config(), id);
+        throw unavailable();
     }
 
     @Override
     public RunListResponse taskRuns() {
-        synchronized (runs) {
-            return new RunListResponse(runs.runs(), runs.queued(), runs.triggerStatuses(), runs.activity());
-        }
+        return new RunListResponse(List.of());
+    }
+
+    public MaterialHistory materialHistory() {
+        return history;
     }
 
     @Override
     public List<MaterialHistory.Entry> materialHistory(UUID id) {
-        return runs.materialHistory().forTask(id);
+        return history.forTask(id);
     }
 
     @Override
     public RunListResponse clearTaskRunHistory() {
-        synchronized (runs) {
-            runs.clearFinishedRuns();
-            return taskRuns();
-        }
+        return taskRuns();
     }
 
     @Override
     public TaskAnomalyListResponse taskAnomalies() {
-        return new TaskAnomalyListResponse(runs.anomalies());
+        return new TaskAnomalyListResponse(List.of());
     }
 
     @Override
     public TaskAnomalyListResponse clearTaskAnomaly(UUID id) {
-        runs.clearAnomaly(id);
         return taskAnomalies();
     }
 
     @Override
     public TaskAnomalyListResponse clearAllTaskAnomalies() {
-        runs.clearAllAnomalies();
         return taskAnomalies();
     }
 
     @Override
     public dev.stowling.v2.runtime.TaskDiagnosticArchive.Download diagnosticDownload()
             throws java.io.IOException {
-        return runs.diagnostics().download();
+        return diagnostics.download();
     }
 
     @Override
     public dev.stowling.v2.runtime.TaskDiagnosticLog.Batch taskDiagnostics(long after, int limit) {
-        return runs.diagnostics().read(after, limit);
+        return diagnostics.read(after, limit);
     }
 
     @Override
     public dev.stowling.v2.runtime.TaskDiagnosticLog.Batch taskDiagnostics(UUID runId) {
-        return runs.diagnostics().readRun(runId);
+        return diagnostics.readRun(runId);
     }
 
     @Override
     public void cancelRun(UUID runId) {
-        runs.cancel(runId);
+        throw new dev.stowling.v2.runtime.TaskRunNotFoundException();
     }
 
     @Override
     public void forceStopRun(UUID runId) {
-        runs.forceStop(runId);
+        throw new dev.stowling.v2.runtime.TaskRunNotFoundException();
     }
 
     @Override
     public void retryInterruption(UUID runId, Map<String, Integer> restoredStorage) {
-        runs.retryInterruption(runId, restoredStorage);
+        throw new dev.stowling.v2.runtime.TaskRunNotFoundException();
     }
 
     @Override
     public void retryInterruption(UUID runId) {
-        runs.retryInterruption(runId);
+        throw new dev.stowling.v2.runtime.TaskRunNotFoundException();
     }
 
     @Override
     public void skipInterruption(UUID runId) {
-        runs.skipInterruption(runId);
+        throw new dev.stowling.v2.runtime.TaskRunNotFoundException();
     }
 
     private static AutoClassifyDefinition requireAutoClassify(
@@ -2131,7 +1917,6 @@ public final class V2ControlServiceImpl implements V2ControlService {
 
     private V2ConfigSnapshot saveSpatialConfig(String revision, AppConfig config) {
         V2ConfigSnapshot saved = configs.save(revision, config);
-        runs.refreshTriggers(saved.config());
         return saved;
     }
 
@@ -2297,7 +2082,7 @@ public final class V2ControlServiceImpl implements V2ControlService {
                         requestedExpansion.secondY(), requestedExpansion.secondZ())
                         : existing == null ? null : existing.overallArea();
         if (requestedScan != null) {
-            if (requestedExpansion != null || !dev.stowling.v2.scan.CategoryScanEngine.sameArea(
+            if (requestedExpansion != null || !dev.stowling.v2.scan.SavedCategoryLayout.sameArea(
                     overallArea, requestedScan.area())) {
                 throw new V2ValidationException("扫描配置不能混用自动铺满或应用到不同总选区");
             }
@@ -2308,20 +2093,14 @@ public final class V2ControlServiceImpl implements V2ControlService {
             dev.stowling.v2.scan.CategoryScanResult result;
             try {
                 result = existing == null || reverifyScanOnSave || !assignments.equals(existing.supportBlockAssignments()) ? null
-                        : dev.stowling.v2.scan.CategoryScanEngine.reuseVerifiedSlices(
+                        : dev.stowling.v2.scan.SavedCategoryLayout.reuseVerifiedSlices(
                                 existing.scan(), existing.categoryOptions(),
                                 requestedScan, templates, options);
             } catch (IllegalArgumentException exception) {
                 throw new V2ValidationException(exception.getMessage(), exception);
             }
             if (result == null) {
-                result = performCategoryScan(new CategoryScanRequest(overallArea,
-                        requestedScan.withTemplates(templates), options, reverifyScanOnSave, null,
-                        assignments, List.of(), false), "SAVE");
-                var previous = existing == null ? List.<dev.stowling.v2.model.SupportBlockAssignment>of()
-                        : existing.supportBlockAssignments();
-                result.supportBlockSelection().validateChanges(previous);
-                if (existing != null) result.supportBlockSelection().checkPreviousColumns(existing.scan(), previous);
+                throw new V2ValidationException("扫描模块尚未接入，无法核对变更后的布局");
             }
             if (result.bindings().isEmpty()) {
                 throw new V2ValidationException("所有片均未通过核对，请校正母版后重新确认");
@@ -2441,10 +2220,10 @@ public final class V2ControlServiceImpl implements V2ControlService {
             boolean unstackable = globalOptions != null
                     && "unstackable".equals(globalOptions.recognitionMode());
             if (!unstackable && effective != null) effective.validateActiveRules();
-            String ruleId = unstackable ? UnstackableCategoryRule.ID
+            String ruleId = unstackable ? CategoryRuleRegistry.UNSTACKABLE
                     : effective == null ? binding.ruleId() : effective.ruleId();
             if (!unstackable && globalOptions != null
-                    && UnstackableCategoryRule.ID.equals(ruleId)) {
+                    && CategoryRuleRegistry.UNSTACKABLE.equals(ruleId)) {
                 throw new V2ValidationException("不可堆叠分类需要在整个分类区选择");
             }
             var policy = effective == null ? binding.storagePolicy()

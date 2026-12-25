@@ -4,15 +4,10 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import dev.stowling.v2.config.ConfigStore;
 import dev.stowling.v2.config.StartupConfiguration.Issue;
-import dev.stowling.v2.control.CategoryBindingRequest;
-import dev.stowling.v2.control.CategoryZoneRequest;
 import dev.stowling.v2.control.V2ControlServiceImpl;
 import dev.stowling.v2.model.AppConfig;
 import dev.stowling.v2.model.CoordinatePoint;
 import dev.stowling.v2.model.RegionDefinition;
-import dev.stowling.v2.model.TaskDefinition;
-import dev.stowling.v2.runtime.TaskRunManager;
-import dev.stowling.v2.runtime.TaskRunState;
 import java.io.IOException;
 import java.net.http.HttpResponse;
 import java.nio.file.Files;
@@ -24,8 +19,6 @@ import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.CsvSource;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -45,7 +38,6 @@ class WebAuthControlServerTest {
 
     @TempDir Path directory;
     private V2ControlServerTest.Fixture http;
-    private TaskRunManager runs;
     private V2ControlServiceImpl service;
     private String admin;
     private String guest;
@@ -70,9 +62,8 @@ class WebAuthControlServerTest {
             configs.save(snapshot.revision(), new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION,
                     List.of(new CoordinatePoint(point, "Home", 1, 64, 0)), List.of(),
                     List.of(new RegionDefinition(region, "Cache", 0, 64, 0, 2, 64, 2))));
-            runs = new TaskRunManager(new V2ControlServerTest.FailedNavigation());
-            service = new V2ControlServiceImpl(configs, runs, List::of);
-            http = new V2ControlServerTest.Fixture(V2ControlServer.loopback(service, 0, auth, runs));
+            service = new V2ControlServiceImpl(configs, List::of);
+            http = new V2ControlServerTest.Fixture(V2ControlServer.loopback(service, 0, auth));
         }
     }
 
@@ -320,52 +311,7 @@ class WebAuthControlServerTest {
         error(send(guest, "GET", "/v1/task-runs", null), 403, "forbidden");
     }
 
-    @ParameterizedTest
-    @CsvSource({"CLASSIFICATION,false", "CLASSIFICATION,true", "PICKUP,false", "PICKUP,true"})
-    void editingPendingRoundsKeepsTheirOriginalSettings(String kind, boolean queued) throws Exception {
-        start(true, false);
-        setup();
-        friend(Map.of("tasks", Map.of("auto_classify", "edit")));
-        var zone = service.createCategoryZone(new CategoryZoneRequest("Storage",
-                List.of(new CategoryBindingRequest(10, 64, 0, 10, 64, 0,
-                        11, 64, 0, 11, 64, 0, "DIRECT_BLOCK_ID", List.of(), List.of()))))
-                .categoryZones().getFirst();
-        String path = "/v1/auto-classify-tasks";
-        var body = V2Json.gson().toJsonTree(Map.of("kind", kind, "enabled", kind.equals("PICKUP"),
-                "detection", Map.of("coordinateRef", "coordinate:" + point),
-                "cacheLocationRef", "region:" + region, "classificationAreas",
-                List.of(Map.of("categoryZoneRef", "category-zone:" + zone.id())))).getAsJsonObject();
-        var created = result(send(guest, "POST", path, body.toString()), 201);
-        UUID id = UUID.fromString(created.getAsJsonObject("item").get("id").getAsString());
-        path += "/" + id;
-        var blocker = queued ? runs.start(new TaskDefinition(UUID.randomUUID(), "当前任务",
-                service.task(id).steps()), service.coordinates().coordinates()) : null;
-        var run = service.runTask(id);
-        assertEquals(queued ? TaskRunState.QUEUED : TaskRunState.RUNNING, run.state());
-
-        body.add("revision", created.get("revision"));
-        body.addProperty("cacheLocationRef", "coordinate:" + point);
-        var saved = result(send(guest, "PUT", path, body.toString()), 200);
-        assertEquals("coordinate:" + point, saved.getAsJsonObject("item").get("cacheLocationRef").getAsString());
-        error(send(guest, "PUT", path, body.toString()), 409, "revision_conflict");
-        error(send(guest, "DELETE", path, json(Map.of("revision", saved.get("revision")))),
-                403, "running_task_protected");
-        assertEquals(run.runId(), runs.pendingTask(id).orElseThrow().runId());
-        if (queued) {
-            runs.cancel(blocker.runId());
-            runs.tick();
-        }
-        var original = runs.diagnostics().readRun(run.runId()).context();
-        assertEquals("region:" + region, original.taskSettings().cacheLocationRef());
-        assertEquals("region:" + region, original.task().steps().getFirst().parameters().get("cacheLocationRef"));
-        runs.forceStop(run.runId());
-        runs.tick();
-        var next = service.runTask(id);
-        assertEquals("coordinate:" + point, runs.diagnostics().readRun(next.runId()).context()
-                .taskSettings().cacheLocationRef());
-    }
-
-    @Test void dedicatedTasksProtectEnabledListenersAndTheirGenericRoutes() throws Exception {
+    @Test void dedicatedTasksStayEditableAfterRejectedStarts() throws Exception {
         start(true, false);
         setup();
         friend(Map.of("tasks", Map.of("auto_classify", "edit", "auto_eat", "edit")));
@@ -374,23 +320,19 @@ class WebAuthControlServerTest {
                 "kind", "PICKUP", "enabled", false, "detection", Map.of("coordinateRef", "coordinate:" + point),
                 "cacheLocationRef", "region:" + region, "classificationAreas", List.of()))), 201);
         String pickupId = pickup.getAsJsonObject("item").get("id").getAsString();
-        var started = result(send(guest, "POST", classifyPath + "/" + pickupId + "/start",
-                json(Map.of("revision", pickup.get("revision")))), 200);
+        error(send(guest, "POST", classifyPath + "/" + pickupId + "/start",
+                json(Map.of("revision", pickup.get("revision")))), 409, "invalid_state");
         var edited = result(send(guest, "PUT", classifyPath + "/" + pickupId, json(Map.of(
-                "revision", started.get("revision"), "detection", Map.of("coordinateRef", "coordinate:" + point,
+                "revision", pickup.get("revision"), "detection", Map.of("coordinateRef", "coordinate:" + point,
                         "intervalSeconds", 5), "cacheLocationRef", "region:" + region,
                 "classificationAreas", List.of()))), 200);
-        assertTrue(edited.getAsJsonObject("item").get("enabled").getAsBoolean());
+        assertFalse(edited.getAsJsonObject("item").get("enabled").getAsBoolean());
         String eatPath = "/v1/auto-eat-tasks";
         var eat = result(send(guest, "POST", eatPath, json(Map.of("revision", edited.get("revision"),
                 "foodItemId", "minecraft:bread", "intervalSeconds", 5, "foodLevelThreshold", 16))), 201);
         String eatId = eat.get("taskId").getAsString();
-        result(send(guest, "POST", eatPath + "/" + eatId + "/start", json(Map.of("revision", eat.get("revision")))), 200);
-        assertTrue(result(send(guest, "GET", TASKS, null), 200).toString().contains(eatId));
-        for (String path : List.of(classifyPath + "/" + pickupId, eatPath + "/" + eatId,
-                TASKS + "/" + pickupId, TASKS + "/" + eatId)) {
-            error(send(guest, "DELETE", path, "{}"), 403, "running_task_protected");
-        }
+        error(send(guest, "POST", eatPath + "/" + eatId + "/start",
+                json(Map.of("revision", eat.get("revision")))), 409, "invalid_state");
         update(Map.of("permissions", Map.of("tasks", Map.of("move", "edit"))));
         assertTrue(result(send(guest, "GET", TASKS, null), 200).getAsJsonArray("tasks").isEmpty());
         for (String id : List.of(pickupId, eatId)) error(send(guest, "POST", TASKS + "/" + id + "/runs", null), 403, "forbidden");
@@ -410,14 +352,15 @@ class WebAuthControlServerTest {
         String materialPath = TASKS + "/" + created.get("taskId").getAsString();
         assertEquals(2, created.getAsJsonArray("tasks").size());
         error(send(guest, "POST", refreshPath + "/start", "{}"), 403, "forbidden");
-        result(send(guest, "POST", materialPath + "/runs", null), 202);
+        error(send(guest, "POST", materialPath + "/runs", null), 409, "invalid_state");
         error(send(guest, "POST", "/v1/schematic-materials", "invalid file"), 400, "invalid_request");
         update(Map.of("permissions", Map.of("tasks", Map.of("refresh_cache", "run"))));
         error(send(guest, "POST", "/v1/schematic-materials", "invalid file"), 403, "forbidden");
         var list = result(send(guest, "GET", TASKS, null), 200);
         assertEquals(1, list.getAsJsonArray("tasks").size());
         assertEquals(refresh.get("taskId"), list.getAsJsonArray("tasks").get(0).getAsJsonObject().get("id"));
-        result(send(guest, "POST", refreshPath + "/start", json(Map.of("revision", list.get("revision")))), 200);
+        error(send(guest, "POST", refreshPath + "/start", json(Map.of("revision", list.get("revision")))),
+                409, "invalid_state");
     }
 
     @Test void simultaneousSetupCreatesOnlyOneAdministrator() throws Exception {
@@ -467,13 +410,14 @@ class WebAuthControlServerTest {
         error(send(guest, "POST", task + "/runs", null), 403, "forbidden");
         update(Map.of("permissions", Map.of("tasks", Map.of("move", "run"))));
         error(send(guest, "POST", TASKS, move), 403, "forbidden");
-        String runId = result(send(guest, "POST", task + "/runs", null), 202).get("runId").getAsString();
+        error(send(guest, "POST", task + "/runs", null), 409, "invalid_state");
+        String runId = UUID.randomUUID().toString();
         var edit = JsonParser.parseString(move).getAsJsonObject();
         edit.add("revision", created.get("revision"));
         edit.addProperty("name", "New destination");
         error(send(guest, "PUT", task, edit.toString()), 403, "forbidden");
         error(send(guest, "GET", "/v1/task-diagnostics/archive", null), 403, "forbidden");
-        for (String path : List.of("task-runs", "task-runs/" + runId, "task-diagnostics", "task-diagnostics/since/0",
+        for (String path : List.of("task-runs", "task-diagnostics", "task-diagnostics/since/0",
                 "task-diagnostics/run/" + runId, "task-modules", "task-folders", "task-triggers", "coordinates",
                 "coordinate-resources", "regions", "category-zones", "category-rules", "category-zones/scan-diagnostics")) {
             var response = send(guest, "GET", "/v1/" + path, null);
@@ -496,7 +440,5 @@ class WebAuthControlServerTest {
             error(send(guest, "POST", path, "{}"), 403, "forbidden");
         }
         result(send(guest, "PUT", task, edit.toString()), 200);
-        error(send(guest, "DELETE", task, "{}"), 403, "running_task_protected");
-        result(send(admin, "POST", "/v1/task-runs/" + runId + "/cancel", null), 200);
     }
 }

@@ -48,7 +48,6 @@ import dev.stowling.v2.model.TaskInterruptionMode;
 import dev.stowling.v2.model.TaskPriority;
 import dev.stowling.v2.model.TaskStepKind;
 import dev.stowling.v2.model.TaskTriggerType;
-import dev.stowling.v2.runtime.TaskRunManager;
 import dev.stowling.v2.runtime.TaskRunNotFoundException;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -85,7 +84,6 @@ public final class V2ControlServer implements AutoCloseable {
 
     private final InetSocketAddress address;
     private final V2ControlService service;
-    private final TaskRunManager taskRuns;
     private final WebAuthStore auth;
     private final SyncVersionTracker sync;
     private final Runnable checkConfig;
@@ -109,25 +107,23 @@ public final class V2ControlServer implements AutoCloseable {
     }
 
     public V2ControlServer(InetSocketAddress address, V2ControlService service) {
-        this(address, Objects.requireNonNull(service, "service"), List.of(), WebAuthStore.disabled(), null);
+        this(address, Objects.requireNonNull(service, "service"), List.of(), WebAuthStore.disabled());
     }
 
     private V2ControlServer(
             InetSocketAddress address,
             V2ControlService service,
             List<Issue> configurationIssues,
-            WebAuthStore auth,
-            TaskRunManager taskRuns
+            WebAuthStore auth
     ) {
-        this(address, service, configurationIssues, auth, taskRuns, Duration.ofSeconds(15));
+        this(address, service, configurationIssues, auth, Duration.ofSeconds(15));
     }
 
     V2ControlServer(InetSocketAddress address, V2ControlService service, List<Issue> configurationIssues,
-            WebAuthStore auth, TaskRunManager taskRuns, Duration syncHeartbeat) {
+            WebAuthStore auth, Duration syncHeartbeat) {
         this.address = Objects.requireNonNull(address, "address");
         this.syncHeartbeat = syncHeartbeat;
         this.service = service;
-        this.taskRuns = taskRuns;
         this.auth = Objects.requireNonNull(auth);
         this.authHttp = new WebAuthHttp(auth);
         this.configurationIssues = List.copyOf(configurationIssues);
@@ -160,10 +156,8 @@ public final class V2ControlServer implements AutoCloseable {
         return new V2ControlServer(loopback(port), service);
     }
 
-    public static V2ControlServer loopback(V2ControlService service, int port, WebAuthStore auth,
-            TaskRunManager taskRuns) {
-        return new V2ControlServer(loopback(port), Objects.requireNonNull(service), List.of(), auth,
-                Objects.requireNonNull(taskRuns));
+    public static V2ControlServer loopback(V2ControlService service, int port, WebAuthStore auth) {
+        return new V2ControlServer(loopback(port), Objects.requireNonNull(service), List.of(), auth);
     }
 
     public static V2ControlServer recovery(List<Issue> issues, int port) {
@@ -174,7 +168,7 @@ public final class V2ControlServer implements AutoCloseable {
         if (issues.isEmpty()) {
             throw new IllegalArgumentException("recovery requires configuration issues");
         }
-        return new V2ControlServer(loopback(port), null, issues, auth, null);
+        return new V2ControlServer(loopback(port), null, issues, auth);
     }
 
     public synchronized void start() throws IOException {
@@ -379,7 +373,7 @@ public final class V2ControlServer implements AutoCloseable {
     }
 
     private WebAccess accessFor(WebAuthStore.User user) {
-        return user != null && !user.admin() ? new WebAccess(user.permissions(), service, taskRuns) : null;
+        return user != null && !user.admin() ? new WebAccess(user.permissions(), service) : null;
     }
 
     private void dispatch(
@@ -418,7 +412,7 @@ public final class V2ControlServer implements AutoCloseable {
             if (!dev.stowling.v2.model.MaterialRequirements.isCollectionTask(service.task(id).steps())) {
                 throw invalid("请选择自动收集材料任务");
             }
-            sendJson(exchange, 200, taskRuns == null ? List.of() : taskRuns.materialHistory().forTask(id));
+            sendJson(exchange, 200, service.materialHistory(id));
             return;
         }
         if ("/v1/auto-eat-foods".equals(path)) {
@@ -623,14 +617,7 @@ public final class V2ControlServer implements AutoCloseable {
                 reply = taskRoute(path, method, body, access);
             } else {
                 synchronized (service) {
-                    if (method.equals("PUT") || method.equals("DELETE")) {
-                        // A game tick can enqueue this task between the running check and the edit.
-                        synchronized (taskRuns) {
-                            reply = authorizedTaskRoute(path, method, body, access);
-                        }
-                    } else {
-                        reply = authorizedTaskRoute(path, method, body, access);
-                    }
+                    reply = authorizedTaskRoute(path, method, body, access);
                     if (reply.value instanceof dev.stowling.v2.control.TaskListResponse list) {
                         reply = new TaskReply(reply.status, access.visible(list));
                     }

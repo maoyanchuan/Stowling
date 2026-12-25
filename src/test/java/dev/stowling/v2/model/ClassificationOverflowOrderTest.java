@@ -25,39 +25,6 @@ class ClassificationOverflowOrderTest {
     }
 
     @Test
-    void classificationUsesTheWarehouseFirstBaselineForEveryFeatureCombination() {
-        for (var kind : List.of(AutoClassifyDefinition.Kind.CLASSIFICATION,
-                AutoClassifyDefinition.Kind.COMBINED)) {
-            for (boolean total : List.of(false, true)) {
-                for (boolean robot : List.of(false, true)) {
-                    var definition = definition(kind, total, robot);
-                    var tasks = AutoClassifyTaskFactory.tasks(definition, List.of());
-                    var saved = classification(tasks, definition);
-                    assertTrue(AutoClassifyDefinition.isClassificationRound(saved.steps()));
-                    var normalized = classification(TaskFlowNormalizer.normalize(
-                            config(definition, tasks)).tasks(), definition);
-                    assertTrue(AutoClassifyDefinition.isClassificationRound(normalized.steps()));
-                    if (kind == AutoClassifyDefinition.Kind.CLASSIFICATION) continue;
-                    assertEquals(saved, normalized);
-                    var runnable = AutoClassifyTaskFactory.runnable(normalized, definition, java.util.Map.of());
-                    var routing = ClassificationRouting.fromParameters(runnable.steps().getFirst().parameters());
-                    var expected = new ArrayList<String>();
-                    if (robot) expected.add(definition.overflowDestinationRef());
-                    if (total) expected.add(definition.remainderPolicy().overflowDestinationRef());
-                    assertEquals(expected, routing.overflowTargets().stream().map(t -> t.ref().encode()).toList());
-                    assertEquals(definition.remainderPolicy().unclassifiableDestinationRef(),
-                            routing.unclassifiableTarget().ref().encode());
-                    var cleanup = TaskCleanupRouting.fromSteps(runnable.steps());
-                    assertEquals(TaskCleanupRouting.fromSteps(AutoClassifyTaskFactory.legacyClassificationSteps(definition)),
-                            cleanup);
-                    assertEquals(cleanup, TaskCleanupRouting.fromParameters(cleanup.parameters()));
-                    assertFalse(cleanup.parameters().containsKey("robotWarehouseFirstEnabled"));
-                }
-            }
-        }
-    }
-
-    @Test
     void savedStepsMigrateBothRetiredOrdersWithoutChangingOtherStagesOrStepIds() {
         for (var kind : List.of(AutoClassifyDefinition.Kind.CLASSIFICATION,
                 AutoClassifyDefinition.Kind.COMBINED)) {
@@ -68,7 +35,7 @@ class ClassificationOverflowOrderTest {
                         config(definition, generated)).tasks());
                 var task = classification(tasks, definition);
                 var expected = kind == AutoClassifyDefinition.Kind.COMBINED
-                        ? AutoClassifyTaskFactory.legacyClassificationSteps(definition) : task.steps();
+                        ? AutoClassifyTaskFactoryTest.legacyClassificationSteps(definition) : task.steps();
                 var legacy = new ArrayList<>(kind == AutoClassifyDefinition.Kind.COMBINED
                         ? expected : AutoClassifyTaskFactory.classificationOverflowSteps(definition));
                 var robot = legacy.stream().filter(step -> ConfigValidator.ROBOT_WAREHOUSE
@@ -94,38 +61,11 @@ class ClassificationOverflowOrderTest {
     }
 
     @Test
-    void generatedPairRunsAsGoalsAndKeepsItsDestinations() {
-        var owner = definition(AutoClassifyDefinition.Kind.COMBINED, true, true);
-        var saved = TaskFlowNormalizer.normalize(config(owner, AutoClassifyTaskFactory.tasks(owner, List.of()))).tasks();
-        var pickup = AutoClassifyTaskFactory.runnable(saved.getFirst(), owner, java.util.Map.of());
-        assertEquals(2, pickup.steps().size());
-        assertEquals(owner.cacheLocationRef(), pickup.steps().getFirst().parameters().get(ConfigValidator.CACHE_LOCATION_REF));
-        assertEquals(TaskStepKind.CREATE_TASK, pickup.steps().getLast().kind());
-        var original = classification(saved, owner);
-        var sorting = AutoClassifyTaskFactory.runnable(original, owner, java.util.Map.of());
-        assertTrue(AutoClassifyDefinition.isClassificationRound(sorting.steps()));
-        var legacy = new TaskDefinition(original.id(), "Old", AutoClassifyTaskFactory.legacyClassificationSteps(owner));
-        var folded = AutoClassifyTaskFactory.runnable(legacy, owner, java.util.Map.of());
-        assertEquals(sorting.steps().getFirst().parameters(), folded.steps().getFirst().parameters());
-        assertEquals(TaskCleanupRouting.fromSteps(legacy.steps()), TaskCleanupRouting.fromSteps(sorting.steps()));
-        var routing = ClassificationRouting.fromParameters(sorting.steps().getFirst().parameters());
-        assertEquals(List.of(owner.overflowDestinationRef(), owner.remainderPolicy().overflowDestinationRef()),
-                routing.overflowTargets().stream().map(t -> t.ref().encode()).toList());
-        assertEquals(owner.remainderPolicy().unclassifiableDestinationRef(), routing.unclassifiableTarget().ref().encode());
-        var custom = new TaskDefinition(owner.id(), "custom",
-                AutoClassifyTaskFactory.legacyCollectionSteps(owner).subList(0, 2));
-        assertEquals(custom, AutoClassifyTaskFactory.runnable(custom, owner, java.util.Map.of()));
-    }
-
-    @Test
     void pickupAndOrdinaryCleanupDoNotAcquireAClassificationHandoff() {
         var pickup = definition(AutoClassifyDefinition.Kind.PICKUP, true, true);
         assertTrue(AutoClassifyTaskFactory.tasks(pickup, List.of()).stream()
                 .flatMap(task -> task.steps().stream()).allMatch(step -> !step.parameters()
                         .containsKey(ClassificationRemainderPolicy.TOTAL_OVERFLOW_FOLLOWS)));
-        var cleanup = new TaskCleanupRouting(true, null, null, true);
-        assertEquals(cleanup, TaskCleanupRouting.fromParameters(cleanup.parameters()));
-        assertTrue(cleanup.legacyOverflowEnabled());
     }
 
     private static TaskDefinition classification(List<TaskDefinition> tasks,

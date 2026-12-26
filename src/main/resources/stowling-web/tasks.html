@@ -1647,6 +1647,16 @@
                                                     </span>
                                                     <span id="move-stage-state" class="classify-node-tag is-miss">待填</span>
                                                 </div>
+                                                <div id="move-source-field" class="move-field">
+                                                    <span class="settings-copy">
+                                                        <span>坐标来源</span>
+                                                        <span class="settings-description">选择已有坐标点，或直接输入三个整数坐标。</span>
+                                                    </span>
+                                                    <div class="move-source-switch" role="group" aria-label="坐标来源">
+                                                        <button id="move-source-saved" class="move-source-btn" type="button" data-move-source="saved" aria-pressed="true">已保存坐标</button>
+                                                        <button id="move-source-manual" class="move-source-btn" type="button" data-move-source="manual" aria-pressed="false">手动输入坐标</button>
+                                                    </div>
+                                                </div>
                                                 <div id="move-saved-target" class="move-field">
                                                     <span class="settings-copy">
                                                         <label for="move-saved-coordinate">目标坐标</label>
@@ -1660,7 +1670,26 @@
                                                         <option value="">请选择已保存坐标</option>
                                                     </select>
                                                 </div>
-                                                <p id="move-queue-note" class="auto-config-note">按入队顺序执行。移动到目标前不让位，可手动停止。</p>
+                                                <div id="move-manual-target" class="move-manual-target" hidden>
+                                                    <div class="move-axis-grid">
+                                                        <label class="move-field move-axis-cell" for="move-manual-x">
+                                                            <span>X 东西</span>
+                                                            <input id="move-manual-x" name="x" type="number" step="1" inputmode="numeric" placeholder="例如 100">
+                                                        </label>
+                                                        <label class="move-field move-axis-cell" for="move-manual-y">
+                                                            <span>Y 高度</span>
+                                                            <input id="move-manual-y" name="y" type="number" step="1" inputmode="numeric" placeholder="例如 64">
+                                                        </label>
+                                                        <label class="move-field move-axis-cell" for="move-manual-z">
+                                                            <span>Z 南北</span>
+                                                            <input id="move-manual-z" name="z" type="number" step="1" inputmode="numeric" placeholder="例如 -20">
+                                                        </label>
+                                                    </div>
+                                                    <p id="move-manual-note" class="settings-description">
+                                                        输入角色双脚站立的整数坐标，任意一格支持整组粘贴三个数字。
+                                                    </p>
+                                                </div>
+                                                <p id="move-queue-note" class="auto-config-note">按入队顺序执行。普通任务不抢占，自动进食时可临时暂停并在吃完后继续，可手动停止。</p>
                                             </div>
                                             <aside id="move-recent-records"
                                                    class="task-recent-card"

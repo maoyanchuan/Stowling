@@ -131,7 +131,7 @@
     "menu.stowling.task_type.organize_zones": "整理分类区",
     "menu.stowling.task_type.collect_materials": "自动收集材料",
     "menu.stowling.task_type.craft_restock": "自动合成补货",
-    "menu.stowling.move_interact": "到达后打开容器",
+    "menu.stowling.move_interact": "走到交互距离内",
     "menu.stowling.eat_special": "优先插队进食",
     "menu.stowling.eat_refill": "自动补给食物",
     "menu.stowling.org_cached_only": "仅整理异常箱",

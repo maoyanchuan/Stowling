@@ -62,6 +62,14 @@
         moveDraftBody: document.querySelector("#move-draft-body"),
         moveCount: document.querySelector("#move-task-count"),
         movePlaceholder: document.querySelector("#move-task-placeholder"),
+        moveSourceSaved: document.querySelector("#move-source-saved"),
+        moveSourceManual: document.querySelector("#move-source-manual"),
+        moveSavedTarget: document.querySelector("#move-saved-target"),
+        moveManualTarget: document.querySelector("#move-manual-target"),
+        moveManualX: document.querySelector("#move-manual-x"),
+        moveManualY: document.querySelector("#move-manual-y"),
+        moveManualZ: document.querySelector("#move-manual-z"),
+        moveManualNote: document.querySelector("#move-manual-note"),
         moveCoordinate: document.querySelector("#move-saved-coordinate"),
         moveNote: document.querySelector("#move-target-note"),
         moveStagePill: document.querySelector("#move-stage-pill"),
@@ -108,7 +116,13 @@
 
     function problem(reason) {
         const text = reason || Move.validateDraft(state.moveDraft, state.coordinates)[0];
-        return text && /坐标|移动目标/.test(text) ? [elements.moveCoordinate, text] : null;
+        if (!text || !/坐标|移动目标/.test(text)) return null;
+        if (state.moveDraft.source === "manual") {
+            if (/^Y\b|Y 坐标/.test(text) && elements.moveManualY) return [elements.moveManualY, text];
+            if (/^Z\b|Z 坐标/.test(text) && elements.moveManualZ) return [elements.moveManualZ, text];
+            if (elements.moveManualX) return [elements.moveManualX, text];
+        }
+        return [elements.moveCoordinate, text];
     }
 
     const canManageRuntime = () => (typeof Stowling.canManageRuntime === "function"
@@ -380,13 +394,13 @@
         state.moveOriginal = task;
         state.moveDraftRevision = state.moveRevision;
         state.moveDraft = task
-            ? Move.draftFromTask(task) : Move.newDraft();
+            ? Move.draftFromTask(task) : {...Move.newDraft(), source: "saved"};
         state.moveLocalDraftId = task ? "" : (window.StowlingTaskDrafts?.newId("move") || "");
         state.moveDirty = false;
         state.moveDraftActive = !task;
         state.moveFormOpen = true;
         page.claim();
-        page.showMessage(task ? "" : "选择目标后自动保存");
+        page.showMessage(task ? "" : "选择或填写目标后自动保存");
         syncMoveForm();
         renderMoveTaskList();
         if (task) {
@@ -414,6 +428,15 @@
      */
     function syncMoveForm() {
         const draft = state.moveDraft;
+        if (elements.moveManualX && elements.moveManualX.value !== draft.x) {
+            elements.moveManualX.value = draft.x;
+        }
+        if (elements.moveManualY && elements.moveManualY.value !== draft.y) {
+            elements.moveManualY.value = draft.y;
+        }
+        if (elements.moveManualZ && elements.moveManualZ.value !== draft.z) {
+            elements.moveManualZ.value = draft.z;
+        }
         renderMoveCoordinates();
         updateMoveTarget();
         updateMoveControls();
@@ -426,15 +449,82 @@
         state.moveDraft = {
             ...state.moveDraft,
             priority: "NORMAL",
-            coordinateId: elements.moveCoordinate.value
+            source: state.moveDraft.source === "manual" ? "manual" : "saved",
+            coordinateId: elements.moveCoordinate.value,
+            x: elements.moveManualX ? elements.moveManualX.value : state.moveDraft.x,
+            y: elements.moveManualY ? elements.moveManualY.value : state.moveDraft.y,
+            z: elements.moveManualZ ? elements.moveManualZ.value : state.moveDraft.z
         };
+    }
+
+    /**
+     * @param {"saved" | "manual"} source
+     * @returns {void}
+     */
+    function setMoveSource(source) {
+        const next = source === "manual" ? "manual" : "saved";
+        if (state.moveDraft.source === next) return;
+        state.moveEditVersion += 1;
+        state.moveDraft = { ...state.moveDraft, source: next };
+        state.moveDirty = true;
+        saveMoveLocalDraft();
+        updateMoveTarget();
+        updateMoveControls();
+        page.changed();
+        if (next === "manual") {
+            elements.moveManualX?.focus();
+        }
+    }
+
+    function saveMoveLocalDraft() {
+        if (!(state.moveDraftActive && !state.moveDraft.id && state.moveLocalDraftId)) {
+            return;
+        }
+        const err = Move.validateDraft(state.moveDraft, state.coordinates)[0];
+        if (err) {
+            window.StowlingTaskDrafts?.save({
+                id: state.moveLocalDraftId,
+                type: "move",
+                name: "草稿 · 新建移动到坐标",
+                kindLabel: "移动到坐标",
+                missingText: err,
+                data: {
+                    source: state.moveDraft.source,
+                    coordinateId: state.moveDraft.coordinateId,
+                    x: state.moveDraft.x,
+                    y: state.moveDraft.y,
+                    z: state.moveDraft.z
+                }
+            });
+        }
     }
 
     /**
      * @returns {void}
      */
     function updateMoveTarget() {
-        state.moveDraft.source = "saved";
+        const manual = state.moveDraft.source === "manual";
+        elements.moveSourceSaved?.setAttribute("aria-pressed", String(!manual));
+        elements.moveSourceManual?.setAttribute("aria-pressed", String(manual));
+        if (elements.moveSavedTarget) elements.moveSavedTarget.hidden = manual;
+        if (elements.moveManualTarget) elements.moveManualTarget.hidden = !manual;
+        if (manual) {
+            const valid = Move.validateDraft(state.moveDraft, state.coordinates).length === 0;
+            if (elements.moveStagePill) {
+                elements.moveStagePill.classList.toggle("is-warn", !valid);
+            }
+            if (elements.moveStageState) {
+                elements.moveStageState.className = valid
+                    ? "classify-node-tag is-req" : "classify-node-tag is-miss";
+                elements.moveStageState.textContent = valid ? "必选" : "待填";
+            }
+            if (elements.moveManualNote) {
+                elements.moveManualNote.textContent = valid
+                    ? `${String(state.moveDraft.x).trim()}, ${String(state.moveDraft.y).trim()}, ${String(state.moveDraft.z).trim()} · 当前维度 · 精确站立到目标坐标`
+                    : "输入角色双脚站立的整数坐标，任意一格支持整组粘贴三个数字。";
+            }
+            return;
+        }
         const coordinate = state.coordinates.find(
             (point) => point.id === state.moveDraft.coordinateId
         );
@@ -452,8 +542,9 @@
             return;
         }
         const dimension = coordinate.dimension ? ` · ${coordinate.dimension}` : " · 当前维度";
+        const interact = state.moveOriginal?.steps?.[0]?.parameters?.interactWithTarget === "true";
         elements.moveNote.textContent = `${coordinate.x}, ${coordinate.y}, ${coordinate.z}`
-            + dimension + " · 精确到达目标方块";
+            + dimension + (interact ? " · 走到目标方块交互距离内" : " · 精确到达目标方块");
     }
 
     /**
@@ -505,6 +596,12 @@
         elements.moveCoordinate.disabled = !moveEditAllowed
             || state.moveDraft.source !== "saved"
             || state.coordinates.length === 0;
+        const manualDisabled = !moveEditAllowed || state.moveDraft.source !== "manual";
+        if (elements.moveManualX) elements.moveManualX.disabled = manualDisabled;
+        if (elements.moveManualY) elements.moveManualY.disabled = manualDisabled;
+        if (elements.moveManualZ) elements.moveManualZ.disabled = manualDisabled;
+        if (elements.moveSourceSaved) elements.moveSourceSaved.disabled = disabled || !moveEditAllowed;
+        if (elements.moveSourceManual) elements.moveSourceManual.disabled = disabled || !moveEditAllowed;
         elements.removeMove.hidden = !state.moveDraft.id || !moveEditAllowed;
         elements.removeMove.disabled = disabled || !moveEditAllowed || editingRunning;
         syncMoveDisclosure();
@@ -1878,23 +1975,16 @@
     page.bindEntry(elements.newMove, () => state.moveDraftActive, () => selectMoveTask());
     elements.moveDraftToggle.addEventListener("click", toggleMoveDraft);
     elements.refreshMove.addEventListener("click", () => void loadMoveResources());
+    elements.moveSourceSaved?.addEventListener("click", () => setMoveSource("saved"));
+    elements.moveSourceManual?.addEventListener("click", () => setMoveSource("manual"));
+    Stowling.bindCoordinateInputs?.(
+        elements.moveManualX, elements.moveManualY, elements.moveManualZ
+    );
     elements.moveForm.addEventListener("input", () => {
         state.moveEditVersion += 1;
         readMoveForm();
         state.moveDirty = true;
-        if (state.moveDraftActive && !state.moveDraft.id && state.moveLocalDraftId) {
-            const err = Move.validateDraft(state.moveDraft, state.coordinates)[0];
-            if (err) {
-                window.StowlingTaskDrafts?.save({
-                    id: state.moveLocalDraftId,
-                    type: "move",
-                    name: "草稿 · 新建移动到坐标",
-                    kindLabel: "移动到坐标",
-                    missingText: err,
-                    data: {coordinateId: state.moveDraft.coordinateId}
-                });
-            }
-        }
+        saveMoveLocalDraft();
         page.changed();
         updateMoveTarget();
         updateMoveControls();
@@ -1906,7 +1996,14 @@
             if (!page.switchDraft(state.moveDirty, Boolean(state.moveLocalDraftId && window.StowlingTaskDrafts?.get(state.moveLocalDraftId)))) return;
             state.moveOriginal = null;
             state.moveDraftRevision = state.moveRevision;
-            state.moveDraft = {...Move.newDraft(), coordinateId: saved.data?.coordinateId || ""};
+            state.moveDraft = {
+                ...Move.newDraft(),
+                source: saved.data?.source === "manual" ? "manual" : "saved",
+                coordinateId: saved.data?.coordinateId || "",
+                x: saved.data?.x || "",
+                y: saved.data?.y || "",
+                z: saved.data?.z || ""
+            };
             state.moveLocalDraftId = saved.id;
             state.moveDirty = true;
             state.moveDraftActive = true;
@@ -1927,7 +2024,7 @@
                 state.moveDraftActive = false;
                 state.moveFormOpen = false;
                 state.moveDirty = false;
-                state.moveDraft = Move.newDraft();
+                state.moveDraft = {...Move.newDraft(), source: "saved"};
                 moveSave.cancel();
                 updateMoveControls();
             }

@@ -65,11 +65,17 @@ def test_task_workbench_has_saved_task_disclosure_and_new_task_entry() -> None:
     assert 'id="new-move-task"' not in display
     assert 'id="move-task-fields"' in display
     for field_id in (
+        "move-source-saved",
+        "move-source-manual",
         "move-saved-coordinate",
+        "move-manual-x",
+        "move-manual-y",
+        "move-manual-z",
         "move-queue-note",
     ):
         assert f'id="{field_id}"' in display
-    assert "data-move-source=" not in display
+    assert 'data-move-source="saved"' in display
+    assert 'data-move-source="manual"' in display
     assert 'id="move-target-x"' not in display
     assert 'type="submit"' not in display
     assert "保存并加入队列" not in display
@@ -334,7 +340,9 @@ def test_move_form_preserves_coordinate_without_priority_or_cleanup_fields() -> 
     assert "cleanupPolicy" not in read_form
     assert "...state.moveDraft" in read_form
     assert "moveSources" not in javascript
-    assert "moveManual" not in javascript
+    assert "moveManualX" in read_form
+    assert "moveManualY" in read_form
+    assert "moveManualZ" in read_form
 
 
 def test_move_disclosure_uses_row_controls_and_guards_disconnected_actions() -> None:
@@ -729,5 +737,33 @@ def test_move_template_respects_reduced_motion(move_page: Any) -> None:
     assert body.evaluate("node => node.getAnimations().length") == 0
     toggle.click()
     assert body.is_hidden()
+
+
+def test_move_task_supports_manual_coordinates_input_and_autosave(move_page: Any) -> None:
+    page = move_page
+    page.locator("#open-task-creator").click()
+    page.locator("#new-move-task").click()
+    assert page.locator("#move-saved-target").is_visible()
+    assert page.locator("#move-manual-target").is_hidden()
+
+    page.locator("#move-source-manual").click()
+    assert page.locator("#move-saved-target").is_hidden()
+    assert page.locator("#move-manual-target").is_visible()
+    assert page.locator("#move-source-manual").get_attribute("aria-pressed") == "true"
+
+    page.locator("#move-manual-x").fill("120")
+    page.locator("#move-manual-y").fill("64")
+    page.locator("#move-manual-z").fill("-35")
+    page.wait_for_function("backend.tasks.length === 2")
+    created_task = page.evaluate("backend.tasks.find(task => task.id === 'created')")
+    assert created_task["steps"][0]["parameters"] == {"x": "120", "y": "64", "z": "-35"}
+
+    created_card = page.locator("#move-task-list .coordinate-task-module[data-task-id='created']")
+    created_card.locator(".pickup-task-expand").click()
+    created_card.locator(".pickup-task-expand").click()
+    assert page.locator("#move-manual-target").is_visible()
+    assert page.locator("#move-manual-x").input_value() == "120"
+    assert page.locator("#move-manual-y").input_value() == "64"
+    assert page.locator("#move-manual-z").input_value() == "-35"
 
 

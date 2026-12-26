@@ -55,10 +55,36 @@
 
     /**
      * @param {object} parameters
+     * @param {Array<string>} requiredKeys
+     * @param {Array<string>} optionalKeys
+     * @returns {boolean}
+     */
+    function hasAllowedKeys(parameters, requiredKeys, optionalKeys = []) {
+        const actual = Object.keys(parameters);
+        const allowed = new Set([...requiredKeys, ...optionalKeys]);
+        return requiredKeys.every((key) => actual.includes(key))
+            && actual.every((key) => allowed.has(key));
+    }
+
+    /**
+     * @param {object} parameters
+     * @returns {boolean}
+     */
+    function hasValidInteractFlag(parameters) {
+        if (!Object.prototype.hasOwnProperty.call(parameters, "interactWithTarget")) {
+            return true;
+        }
+        return parameters.interactWithTarget === "true"
+            || parameters.interactWithTarget === "false";
+    }
+
+    /**
+     * @param {object} parameters
      * @returns {boolean}
      */
     function hasCoordinateReference(parameters) {
-        if (!hasExactKeys(parameters, ["targetRef"])) {
+        if (!hasAllowedKeys(parameters, ["targetRef"], ["interactWithTarget"])
+                || !hasValidInteractFlag(parameters)) {
             return false;
         }
         const reference = Model.parseReference(parameters.targetRef);
@@ -71,7 +97,8 @@
      * @returns {boolean}
      */
     function hasLegacyCoordinateId(parameters) {
-        if (!hasExactKeys(parameters, ["coordinateId"])) {
+        if (!hasAllowedKeys(parameters, ["coordinateId"], ["interactWithTarget"])
+                || !hasValidInteractFlag(parameters)) {
             return false;
         }
         const coordinateId = String(parameters.coordinateId || "").trim();
@@ -248,13 +275,19 @@
 
     /**
      * @param {object} draft
+     * @param {object | null} originalTask
      * @returns {object}
      */
-    function coordinateParameters(draft) {
+    function coordinateParameters(draft, originalTask = null) {
         if (draft.source === "saved") {
-            return {
+            const params = {
                 targetRef: Model.coordinateRef(String(draft.coordinateId).trim())
             };
+            const interact = originalTask?.steps?.[0]?.parameters?.interactWithTarget;
+            if (interact === "true") {
+                params.interactWithTarget = "true";
+            }
+            return params;
         }
         return {
             x: String(draft.x).trim(),
@@ -299,7 +332,7 @@
         const metadata = preservedMetadata(originalTask);
         const step = Model.actionStep(
             MOVE_MODULE_ID,
-            coordinateParameters(draft)
+            coordinateParameters(draft, originalTask)
         );
         if (metadata.stepId) {
             step.id = metadata.stepId;

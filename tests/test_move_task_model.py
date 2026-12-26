@@ -508,3 +508,50 @@ def test_create_task_throws_range_error_before_building_a_task() -> None:
     assert "请填写 Y 坐标" in result["message"]
     assert "Z 坐标超出允许范围" in result["message"]
     assert "；" in result["message"]
+
+
+def test_saved_move_task_with_interact_flag_is_recognized_and_preserved() -> None:
+    result = _run(
+        """
+        (() => {
+            const model = window.StowlingMoveTaskModel;
+            const coordinates = [{ id: "coord-1" }, { id: "coord-2" }];
+            const original = {
+                id: "move-interact",
+                name: "靠近箱子",
+                priority: "NORMAL",
+                steps: [{
+                    id: "step-1",
+                    kind: "ACTION",
+                    moduleId: "MOVE_TO_COORDINATE",
+                    parameters: {
+                        targetRef: "coordinate:coord-1",
+                        interactWithTarget: "true",
+                    },
+                    steps: [],
+                    otherwise: [],
+                }],
+            };
+            const draft = model.draftFromTask(original);
+            draft.coordinateId = "coord-2";
+            const saved = model.createTask(draft, coordinates, original);
+            const switchedToManual = model.createTask(
+                { ...draft, source: "manual", x: "10", y: "64", z: "-5" },
+                coordinates,
+                original
+            );
+            return {
+                recognized: model.isMoveTask(original),
+                savedParams: saved.steps[0].parameters,
+                manualParams: switchedToManual.steps[0].parameters,
+            };
+        })()
+        """
+    )
+
+    assert result["recognized"] is True
+    assert result["savedParams"] == {
+        "targetRef": "coordinate:coord-2",
+        "interactWithTarget": "true",
+    }
+    assert result["manualParams"] == {"x": "10", "y": "64", "z": "-5"}

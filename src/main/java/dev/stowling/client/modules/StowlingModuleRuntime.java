@@ -74,6 +74,7 @@ public final class StowlingModuleRuntime implements AutoCloseable, TaskScheduler
                 () -> !"IDLE".equals(coordinator.status()), versions, lockStore);
         scheduler.register(CacheRefreshTask.factory());
         scheduler.register(AutoEatSchedulerTask.factory(minecraft, services, backpack));
+        scheduler.register(MoveToCoordinateSchedulerTask.factory());
     }
 
     public TaskRunCoordinator coordinator() {
@@ -225,6 +226,17 @@ public final class StowlingModuleRuntime implements AutoCloseable, TaskScheduler
                     CacheRefreshTask.TYPE, priority, resources, parameters,
                     PreemptionMode.INTERRUPT));
         }
+        if (MoveToCoordinateTargetResolver.isMoveTask(task)) {
+            var parameters = MoveToCoordinateTargetResolver.resolve(source, task, dimension);
+            var priority = switch (run.priority()) {
+                case BACKGROUND -> TaskPriority.LOW;
+                case NORMAL -> TaskPriority.NORMAL;
+                case URGENT -> TaskPriority.URGENT;
+            };
+            return scheduler.submit(new SchedulerTaskRequest(run.runId().toString(),
+                    MoveToCoordinateSchedulerTask.TYPE, priority, Set.of(TaskResource.MOVEMENT),
+                    parameters, PreemptionMode.INTERRUPT));
+        }
         throw new IllegalStateException("该任务类型暂未接入调度器");
     }
 
@@ -263,3 +275,5 @@ public final class StowlingModuleRuntime implements AutoCloseable, TaskScheduler
         versions.changed(SyncVersionTracker.Domain.WAREHOUSE);
     }
 }
+
+

@@ -745,11 +745,18 @@ def test_move_task_supports_manual_coordinates_input_and_autosave(move_page: Any
     page.locator("#new-move-task").click()
     assert page.locator("#move-saved-target").is_visible()
     assert page.locator("#move-manual-target").is_hidden()
+    source_box = page.locator("#move-source-field").bounding_box()
+    assert source_box is not None and source_box["height"] <= 120
 
     page.locator("#move-source-manual").click()
     assert page.locator("#move-saved-target").is_hidden()
     assert page.locator("#move-manual-target").is_visible()
     assert page.locator("#move-source-manual").get_attribute("aria-pressed") == "true"
+    x_box = page.locator("#move-manual-x").bounding_box()
+    y_box = page.locator("#move-manual-y").bounding_box()
+    z_box = page.locator("#move-manual-z").bounding_box()
+    assert x_box and y_box and z_box
+    assert abs(x_box["y"] - y_box["y"]) < 2 and abs(y_box["y"] - z_box["y"]) < 2
 
     page.locator("#move-manual-x").fill("120")
     page.locator("#move-manual-y").fill("64")

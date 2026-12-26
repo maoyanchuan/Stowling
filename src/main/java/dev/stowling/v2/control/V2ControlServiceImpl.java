@@ -1703,10 +1703,22 @@ public final class V2ControlServiceImpl implements V2ControlService {
     ) {
         V2ConfigSnapshot current = configs.read();
         var task = requireTask(current.config(), id);
-        if (coordinator == null || !ContainerCacheRefresh.isManualTask(task)) {
+        if (coordinator == null
+                || (!ContainerCacheRefresh.isManualTask(task) && !isMoveTask(task))) {
             throw unavailable();
         }
         return coordinator.submit(current.config(), task, priorityOverride);
+    }
+
+    private static boolean isMoveTask(TaskDefinition task) {
+        if (task == null || task.steps().size() != 1) {
+            return false;
+        }
+        var step = task.steps().getFirst();
+        return step.kind() == TaskStepKind.ACTION
+                && ConfigValidator.MOVE_TO_COORDINATE.equals(step.moduleId())
+                && step.steps().isEmpty()
+                && step.otherwise().isEmpty();
     }
 
     @Override

@@ -347,8 +347,7 @@ public final class DroppedItemPickupSchedulerTask implements SchedulerTask {
             dropIndex++;
             return proceedAfterDropsBatch();
         }
-        BlockPos moveTarget = access.standingSupportForDrop(pos);
-        MovementState state = access.moveTo(moveTarget, parameters.dimension(), false, !moveStarted);
+        MovementState state = access.moveTo(pos, parameters.dimension(), false, !moveStarted);
         if (state.status() == MovementStatus.IN_PROGRESS) {
             moveStarted = true;
             return TaskStep.running();

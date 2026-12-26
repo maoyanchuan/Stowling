@@ -28,7 +28,7 @@ class MoveToCoordinateTargetResolverTest {
         var result = resolve(List.of(point), Map.of(ConfigValidator.TARGET_REF,
                 "coordinate:" + id));
 
-        assertEquals(new BlockPos(10, 63, -5), result.target());
+        assertEquals(new BlockPos(10, 64, -5), result.target());
         assertFalse(result.moveToContainer());
         assertEquals("仓库入口", result.targetLabel());
     }
@@ -51,10 +51,10 @@ class MoveToCoordinateTargetResolverTest {
         UUID id = UUID.randomUUID();
         var point = new CoordinatePoint(id, "旧点位", 1, 70, 2, null, null);
 
-        assertEquals(new BlockPos(1, 69, 2),
+        assertEquals(new BlockPos(1, 70, 2),
                 resolve(List.of(point), Map.of(ConfigValidator.COORDINATE_ID, id.toString()))
                         .target());
-        assertEquals(new BlockPos(1, 69, 2),
+        assertEquals(new BlockPos(1, 70, 2),
                 resolve(List.of(point), Map.of(ConfigValidator.COORDINATE_ID, "coordinate:" + id))
                         .target());
     }
@@ -64,7 +64,7 @@ class MoveToCoordinateTargetResolverTest {
         var result = resolve(List.of(), Map.of(
                 ConfigValidator.X, " 10 ", ConfigValidator.Y, " -64 ", ConfigValidator.Z, " 5 "));
 
-        assertEquals(new BlockPos(10, -65, 5), result.target());
+        assertEquals(new BlockPos(10, -64, 5), result.target());
         assertFalse(result.moveToContainer());
         assertEquals("(10, -64, 5)", result.targetLabel());
     }

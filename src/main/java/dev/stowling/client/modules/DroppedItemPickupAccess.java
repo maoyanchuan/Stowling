@@ -5,6 +5,7 @@ import com.stowling.modules.cache.ContainerSnapshot;
 import com.stowling.modules.container.ContainerRequest;
 import com.stowling.modules.container.ContainerState;
 import com.stowling.modules.inventory.InventorySlot;
+import com.stowling.modules.movement.MovementMode;
 import com.stowling.modules.movement.MovementState;
 import com.stowling.modules.scan.ScanArea;
 import com.stowling.modules.scan.ScanListener;
@@ -45,10 +46,6 @@ public interface DroppedItemPickupAccess {
     void cancelScan();
 
     BlockPos locateDroppedItem(UUID entityId, ScanArea pickupArea);
-
-    default BlockPos standingSupportForDrop(BlockPos dropPos) {
-        return dropPos.below();
-    }
 
     MovementState moveTo(BlockPos pos, Identifier dimension, boolean moveToContainer, boolean start);
 
@@ -192,19 +189,10 @@ public interface DroppedItemPickupAccess {
         }
 
         @Override
-        public BlockPos standingSupportForDrop(BlockPos dropPos) {
-            if (minecraft.level == null) {
-                return dropPos.below();
-            }
-            var state = minecraft.level.getBlockState(dropPos);
-            boolean emptyCollision = state.getCollisionShape(minecraft.level, dropPos).isEmpty();
-            return emptyCollision ? dropPos.below() : dropPos;
-        }
-
-        @Override
         public MovementState moveTo(BlockPos pos, Identifier dimension, boolean moveToContainer,
                 boolean start) {
-            if (start && !services.movement().moveTo(pos, dimension, moveToContainer)) {
+            MovementMode mode = moveToContainer ? MovementMode.INTERACT : MovementMode.STAND_AUTO;
+            if (start && !services.movement().moveTo(pos, dimension, mode)) {
                 return services.movement().getState();
             }
             return services.movement().getState();

@@ -129,7 +129,7 @@ class DroppedItemPickupSchedulerTaskTest {
         UUID reachable = UUID.randomUUID();
         access.addDrop(blocked, new BlockPos(1, 64, 0), new ItemStack(Items.IRON_INGOT, 2));
         access.addDrop(reachable, new BlockPos(3, 64, 0), new ItemStack(Items.GOLD_INGOT, 2));
-        access.unreachablePositions.add(new BlockPos(1, 63, 0));
+        access.unreachablePositions.add(new BlockPos(1, 64, 0));
 
         var task = createTask(access, false, 80, CacheIntakePolicy.PackingMode.SAME_ITEM);
         TaskStep result = runUntilFinished(task, 200);
@@ -140,24 +140,23 @@ class DroppedItemPickupSchedulerTaskTest {
     }
 
     @Test
-    void movesToSupportingBlockBelowAirDropAndFailsWhenAllDropsAreUnreachable() {
+    void passesRawDropPositionToMovementAutoAlignAndFailsWhenAllDropsAreUnreachable() {
         var access = new FakeAccess();
         var cacheKey = new ContainerKey(DIMENSION, new BlockPos(10, 64, 0), ContainerType.CHEST);
         access.putContainer(cacheKey, emptyChest(27), false);
 
         // Two drops resting on block (8, -60, 8), so drop entities sit in air at (8, -59, 8)
         BlockPos dropAirPos = new BlockPos(8, -59, 8);
-        BlockPos groundPos = new BlockPos(8, -60, 8);
         access.addDrop(UUID.randomUUID(), dropAirPos, new ItemStack(Items.STONE, 2));
         access.addDrop(UUID.randomUUID(), dropAirPos, new ItemStack(Items.DIRT, 2));
-        access.unreachablePositions.add(groundPos);
+        access.unreachablePositions.add(dropAirPos);
 
         var task = createTask(access, false, 80, CacheIntakePolicy.PackingMode.SAME_ITEM);
         TaskStep result = runUntilFinished(task, 200);
 
         assertEquals(TaskStep.Status.FAILED, result.status());
-        assertEquals(groundPos, access.lastDropMoveTarget,
-                "Must pass ground block below drop so MovementController stands at drop position");
+        assertEquals(dropAirPos, access.lastDropMoveTarget,
+                "Task passes raw drop position directly and lets MovementMode.STAND_AUTO align feet");
         assertTrue(result.reason().contains("无法到达检测范围内的全部 2 个掉落物"));
         assertEquals(1, result.reason().split("无法到达掉落物 \\[8, -59, 8\\]", -1).length - 1,
                 "Duplicate failure lines for the same position must be deduplicated");
@@ -446,7 +445,7 @@ class DroppedItemPickupSchedulerTaskTest {
             if (start) {
                 remainingMoveTicks = moveDelayTicks;
             }
-            BlockPos standingPos = moveToContainer ? pos : pos.above();
+            BlockPos standingPos = pos;
             for (UUID id : List.copyOf(vanishOnMoveTick)) {
                 DropEntry entry = drops.get(id);
                 if (entry != null && entry.pos().equals(standingPos)) {

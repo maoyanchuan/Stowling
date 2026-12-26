@@ -45,7 +45,7 @@ public final class MoveToCoordinateTargetResolver {
             int y = parseManualCoordinate(params.get(ConfigValidator.Y));
             int z = parseManualCoordinate(params.get(ConfigValidator.Z));
             return new MoveToCoordinateParameters(
-                    new BlockPos(x, y, z).below(), currentDimension, false,
+                    new BlockPos(x, y, z), currentDimension, false,
                     "(" + x + ", " + y + ", " + z + ")");
         }
 
@@ -65,8 +65,7 @@ public final class MoveToCoordinateTargetResolver {
 
         boolean moveToContainer = Boolean.parseBoolean(
                 params.get(ConfigValidator.INTERACT_WITH_TARGET));
-        BlockPos pointPosition = new BlockPos(point.x(), point.y(), point.z());
-        BlockPos target = moveToContainer ? pointPosition : pointPosition.below();
+        BlockPos target = new BlockPos(point.x(), point.y(), point.z());
         return new MoveToCoordinateParameters(target, currentDimension, moveToContainer,
                 point.name());
     }

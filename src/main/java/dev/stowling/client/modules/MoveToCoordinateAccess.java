@@ -1,5 +1,6 @@
 package dev.stowling.client.modules;
 
+import com.stowling.modules.movement.MovementMode;
 import com.stowling.modules.movement.MovementState;
 import com.stowling.modules.movement.MovementStatus;
 import com.stowling.modules.scheduler.SchedulerServices;
@@ -22,7 +23,8 @@ interface MoveToCoordinateAccess {
         @Override
         public MovementState moveTo(BlockPos target, Identifier dimension, boolean moveToContainer,
                 boolean start) {
-            if (start && !services.movement().moveTo(target, dimension, moveToContainer)) {
+            MovementMode mode = moveToContainer ? MovementMode.INTERACT : MovementMode.STAND_AUTO;
+            if (start && !services.movement().moveTo(target, dimension, mode)) {
                 MovementState state = services.movement().getState();
                 if (state.status() == MovementStatus.FAILED_OR_CANCELLED
                         && state.reason() != null && !state.reason().isBlank()) {

@@ -107,8 +107,8 @@ public record CategoryZoneOptions(
             unstackableOverflowRef = ref.encode();
         }
         scopeMode = choice(scopeMode, "single", Set.of("single", "selection"));
-        recognitionMode = choice(recognitionMode, "marker",
-                Set.of("marker", "container-item", "unstackable"));
+        recognitionMode = choice(recognitionMode, "auto",
+                Set.of("auto", "marker", "container-item", "unstackable"));
         storageMethod = choice(storageMethod, "bulk", Set.of("bulk", "mixed", "per-item", "box"));
         noCacheLocation = choice(noCacheLocation, "inside-box", Set.of("inside-box", "specified"));
         cacheDestination = cacheDestination == null ? "" : cacheDestination.trim();

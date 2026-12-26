@@ -132,11 +132,13 @@ public final class SavedCategoryLayout {
             List<String> previousIgnored,
             List<String> nextIgnored
     ) {
-        String prevMode = previous == null ? "marker" : previous.recognitionMode();
-        String nextMode = next == null ? "marker" : next.recognitionMode();
-        if (!("marker".equals(prevMode) || "container-item".equals(prevMode))
-                || !("marker".equals(nextMode) || "container-item".equals(nextMode))
-                || !prevMode.equals(nextMode)) return false;
+        String prevMode = previous == null ? "auto" : previous.recognitionMode();
+        String nextMode = next == null ? "auto" : next.recognitionMode();
+        boolean prevSupported = "auto".equals(prevMode) || "marker".equals(prevMode)
+                || "container-item".equals(prevMode);
+        boolean nextSupported = "auto".equals(nextMode) || "marker".equals(nextMode)
+                || "container-item".equals(nextMode);
+        if (!prevSupported || !nextSupported || !prevMode.equals(nextMode)) return false;
         if (!previousIgnored.equals(nextIgnored)) return false;
         var prevExcluded = previous == null ? List.<BlockPosition>of()
                 : previous.excludedMarkerPositions();

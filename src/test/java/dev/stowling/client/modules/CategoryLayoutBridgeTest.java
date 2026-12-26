@@ -34,13 +34,25 @@ class CategoryLayoutBridgeTest {
     @Test
     void mapsPreviewToModuleAndBackWithContainerContents() {
         var area = new AreaBounds(0, 64, 0, 0, 64, 0);
-        var options = new CategoryZoneOptions("single", "marker", "bulk", "inside-box", "",
+        var options = new CategoryZoneOptions("single", "auto", "bulk", "inside-box", "",
                 false, "", 27);
         var request = new CategoryScanRequest(area, null, options, false, null);
         var moduleRequest = CategoryLayoutBridge.toModuleRequest(request);
         assertEquals(ScanOperation.PREVIEW, moduleRequest.operation());
         assertEquals(com.stowling.modules.category.RecognitionMode.AUTO,
                 moduleRequest.recognitionMode());
+        var markerOptions = new CategoryZoneOptions("single", "marker", "bulk", "inside-box", "",
+                false, "", 27);
+        assertEquals(com.stowling.modules.category.RecognitionMode.MARKER,
+                CategoryLayoutBridge.toModuleRequest(
+                        new CategoryScanRequest(area, null, markerOptions, false, null))
+                        .recognitionMode());
+        var containerOptions = new CategoryZoneOptions("single", "container-item", "bulk",
+                "inside-box", "", false, "", 27);
+        assertEquals(com.stowling.modules.category.RecognitionMode.CONTAINER_CONTENTS,
+                CategoryLayoutBridge.toModuleRequest(
+                        new CategoryScanRequest(area, null, containerOptions, false, null))
+                        .recognitionMode());
         var enabledRequest = new CategoryScanRequest(area, null, options, false, null,
                 List.of(), List.of(), false, true, true);
         var enabledModule = CategoryLayoutBridge.toModuleRequest(enabledRequest);

@@ -28,7 +28,7 @@ import net.minecraft.network.chat.Component;
 
 final class CategoryZoneEditorScreen extends MenuScreen {
     private static final List<String> RECOGNITION_MODES = List.of(
-            "marker", "container-item", "unstackable");
+            "auto", "marker", "container-item", "unstackable");
     private static final List<String> STORAGE_METHODS = List.of(
             "bulk", "mixed", "per-item", "box");
     private final MenuContext context;
@@ -85,7 +85,7 @@ final class CategoryZoneEditorScreen extends MenuScreen {
         var opts = copy != null ? copy.options() : editing != null && editing.categoryOptions() != null
                 ? editing.categoryOptions() : LocationMenuData.defaultOptions();
         this.baseOptions = opts;
-        this.recognitionMode = opts.recognitionMode() == null ? "marker" : opts.recognitionMode();
+        this.recognitionMode = opts.recognitionMode() == null ? "auto" : opts.recognitionMode();
         this.storageMethod = opts.storageMethod() == null ? "bulk" : opts.storageMethod();
         this.bulkPercentText = opts.bulkPercent() == null
                 ? "50" : Integer.toString(opts.bulkPercent());

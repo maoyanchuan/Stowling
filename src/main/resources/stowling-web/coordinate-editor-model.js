@@ -94,7 +94,7 @@
             throw new Error("每种物品保留散货请填写 1 到 54 之间的整数组数。");
         }
         return {scopeMode: value.scopeMode || "single",
-            recognitionMode: value.recognitionMode || "marker",
+            recognitionMode: value.recognitionMode || "auto",
             unstackableOverflowRef: String(value.unstackableOverflowRef || ""),
             storageMethod: value.storageMethod || "bulk",
             bulkStacks,

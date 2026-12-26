@@ -141,6 +141,9 @@ public final class CategoryLayoutBridge {
         if ("container-item".equals(explicit)) {
             return RecognitionMode.CONTAINER_CONTENTS;
         }
+        if ("marker".equals(explicit)) {
+            return RecognitionMode.MARKER;
+        }
         if ("unstackable".equals(explicit)) {
             return RecognitionMode.UNSTACKABLE;
         }
@@ -151,8 +154,7 @@ public final class CategoryLayoutBridge {
                 CategoryRuleRegistry.CONTAINER_CONTENTS.equals(group.ruleId()))) {
             return RecognitionMode.CONTAINER_CONTENTS;
         }
-        return "unstackable".equals(explicit)
-                ? RecognitionMode.UNSTACKABLE : RecognitionMode.MARKER;
+        return RecognitionMode.MARKER;
     }
 
     private static CategoryLayoutTemplate toModuleTemplate(CategoryScanDefinition scan) {

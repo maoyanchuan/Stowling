@@ -49,6 +49,8 @@
         const layerNext = root.querySelector("#category-scan-layer-next");
         const layerMeta = root.querySelector("#category-scan-layer-meta");
         const scanOptionsBar = root.querySelector("#category-scan-options-bar");
+        const recognitionResolvedPill = root.querySelector("#recognition-mode-resolved-pill");
+        const recognitionRescanBtn = root.querySelector("#recognition-mode-rescan");
         const autoStandingToggle = root.querySelector("#category-scan-auto-standing");
         const boxPlacementToggle = root.querySelector("#category-scan-box-placement");
         const reachPill = root.querySelector("#category-scan-reach-pill");
@@ -1128,10 +1130,11 @@
             } else {
                 const bindingsCount = helpers.readBindingsCount?.() || 1;
                 const recLabel = {
-                    marker: "标识物模式",
+                    auto: "自动识别",
+                    marker: "展示方块",
                     "container-item": "容器内物品识别",
                     unstackable: "不可堆叠分类"
-                }[options.recognitionMode] || "标识物模式";
+                }[options.recognitionMode] || "自动识别";
                 const scopeLabel = options.scopeMode === "selection" ? "选区模式" : "单片模式";
                 validLabel.textContent = "绑定组数";
                 validValue.textContent = `${bindingsCount} 组`;
@@ -1257,7 +1260,7 @@
 
         /** @param {object|null|undefined} options @returns {object} */
         function normalizedRecognition(options) {
-            const modeValue = options?.recognitionMode || "marker";
+            const modeValue = options?.recognitionMode || "auto";
             const ignoreSupport = Boolean(options?.ignoreSupportBlock);
             const support = ignoreSupport
                 ? String(options?.supportBlock || "").split(/[\s,，;；]+/).filter(Boolean)
@@ -1435,6 +1438,24 @@
                 const showWarn = scanning && boxPlacementEnabled && Boolean(boxPlacementWarning);
                 boxWarningEl.hidden = !showWarn;
                 boxWarningEl.textContent = showWarn ? boxPlacementWarning : "";
+            }
+            if (recognitionResolvedPill) {
+                const currentOptions = helpers.readOptions?.() || {};
+                const isAuto = !currentOptions.recognitionMode || currentOptions.recognitionMode === "auto";
+                if (scanning && draft && isAuto && Array.isArray(draft.templates) && draft.templates.length) {
+                    const isContainer = draft.templates.every(t => t.ruleId === "MARKER_CONTAINER_CONTENTS");
+                    recognitionResolvedPill.hidden = false;
+                    recognitionResolvedPill.textContent = isContainer
+                        ? "当前自动识别：容器内物品" : "当前自动识别：展示方块";
+                } else {
+                    recognitionResolvedPill.hidden = true;
+                    recognitionResolvedPill.textContent = "";
+                }
+            }
+            if (recognitionRescanBtn) {
+                recognitionRescanBtn.hidden = !scanning || !draft;
+                recognitionRescanBtn.disabled = pending || !currentRegion();
+                recognitionRescanBtn.textContent = pending ? "扫描中…" : "按此方式重新扫描";
             }
             if (canvasStage) canvasStage.hidden = !scanning || !draft;
             if (rulesPanel) rulesPanel.hidden = false;
@@ -1877,10 +1898,6 @@
                     overallEditorOpen = false;
                 }
                 let nextOptions = copy(request.categoryOptions);
-                if (Array.isArray(result.scan?.templates) && result.scan.templates.length
-                        && result.scan.templates.every(t => t.ruleId === "MARKER_CONTAINER_CONTENTS")) {
-                    nextOptions.recognitionMode = "container-item";
-                }
                 const detectedSupports = !confirming && Array.isArray(result.detectedSupportBlockIds)
                     ? result.detectedSupportBlockIds.map(id => String(id).trim()).filter(Boolean)
                     : [];
@@ -2021,6 +2038,7 @@
 
         start.addEventListener("click", () => requestScan("preview"));
         rescanBtn?.addEventListener("click", () => requestScan("preview"));
+        recognitionRescanBtn?.addEventListener("click", () => requestScan("preview"));
         overallEditToggle?.addEventListener("click", () => {
             overallEditorOpen = !overallEditorOpen;
             renderOverview(active && mode.value === "scan", fresh());

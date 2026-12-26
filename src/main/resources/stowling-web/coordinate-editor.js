@@ -273,7 +273,7 @@
     function defaultCategoryOptions() {
         return {
             scopeMode: "single",
-            recognitionMode: "marker",
+            recognitionMode: "auto",
             unstackableOverflowRef: "",
             storageMethod: "bulk",
             noCacheLocation: "inside-box",
@@ -1126,15 +1126,33 @@
         }
         const recognition = context.selects.find(item => item.key === "recognitionMode");
         const localRecognition = recognition?.wrap?.closest(".category-option-row");
-        if (recognition && !global) {
-            for (const option of recognition.menu.children) {
-                option.hidden = option.dataset.categoryValue === "unstackable";
+        if (recognition) {
+            if (global) {
+                if (scanning && context.fields["recognition-mode"].value === "unstackable") {
+                    context.fields["recognition-mode"].value = "auto";
+                } else if (!scanning && context.fields["recognition-mode"].value === "auto") {
+                    context.fields["recognition-mode"].value = "marker";
+                }
+                for (const option of recognition.menu.children) {
+                    const val = option.dataset.categoryValue;
+                    option.hidden = scanning ? val === "unstackable" : val === "auto";
+                }
+            } else {
+                if (context.fields["recognition-mode"].value === "auto"
+                        || context.fields["recognition-mode"].value === "unstackable") {
+                    context.fields["recognition-mode"].value = "marker";
+                }
+                for (const option of recognition.menu.children) {
+                    const val = option.dataset.categoryValue;
+                    option.hidden = val === "unstackable" || val === "auto";
+                }
             }
             recognition.options = Array.from(recognition.menu.children).filter(opt => !opt.hidden);
         }
         if (localRecognition) {
-            localRecognition.hidden = scanning || (!global && unstackable);
-            localRecognition.inert = scanning || (!global && unstackable);
+            const hideRecognition = !global && (scanning || unstackable);
+            localRecognition.hidden = hideRecognition;
+            localRecognition.inert = hideRecognition;
         }
         for (const key of ["recognition-expand", "recognition-panel"]) {
             const element = context.fields[key];

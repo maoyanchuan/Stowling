@@ -174,12 +174,13 @@ final class LocationMenuData {
 
     static String recognitionLabel(String mode) {
         if (mode == null || mode.isBlank()) {
-            return "展示物";
+            return "自动";
         }
         return switch (mode) {
-            case "container-item" -> "样品箱";
+            case "auto" -> "自动";
+            case "container-item" -> "容器内识别";
             case "unstackable" -> "不可堆叠";
-            default -> "展示物";
+            default -> "展示方块";
         };
     }
 

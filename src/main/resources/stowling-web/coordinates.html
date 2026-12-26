@@ -547,11 +547,17 @@
                                                 </div>
                                             </div>
 
-                                            <!-- 手动模式识别方式（仅手动模式显示） -->
-                                            <div id="classification-manual-mode-card" class="coord-subtle-card" hidden>
-                                                <div class="coord-section-head">
-                                                    <strong>识别方式（手动模式）</strong>
-                                                    <small>手动配置分类区可切换标识物、容器内物品或不可堆叠大类识别。</small>
+                                            <!-- 识别方式（默认自动，支持手动指定展示方块 / 容器内物品识别） -->
+                                            <div id="classification-manual-mode-card" class="coord-subtle-card">
+                                                <div class="coord-section-head coord-recognition-head">
+                                                    <div>
+                                                        <div class="coord-scan-option-head">
+                                                            <strong class="coord-row-title">识别方式</strong>
+                                                            <span id="recognition-mode-resolved-pill" class="coord-size-pill" hidden></span>
+                                                        </div>
+                                                        <small>默认自动识别；也可手动指定按「展示方块」或「容器内物品识别」。</small>
+                                                    </div>
+                                                    <button id="recognition-mode-rescan" class="coord-btn coord-btn-sm" type="button" hidden>按此方式重新扫描</button>
                                                 </div>
                                                 <div id="classification-manual-mode-host"></div>
                                             </div>
@@ -903,23 +909,28 @@
                                                         <span class="category-option-label">识别模式</span>
                                                         <div class="category-select-wrap" data-category-select="recognitionMode">
                                                             <select id="category-recognition-mode" hidden aria-hidden="true" tabindex="-1">
-                                                                <option value="marker">标识物模式</option>
+                                                                <option value="auto">自动识别</option>
+                                                                <option value="marker">展示方块</option>
                                                                 <option value="container-item">容器内物品识别</option>
                                                                 <option value="unstackable">不可堆叠分类</option>
                                                             </select>
                                                             <button id="category-recognition-mode-trigger" class="category-select-trigger" type="button"
                                                                     role="combobox" aria-haspopup="listbox" aria-expanded="false"
                                                                     aria-controls="category-recognition-mode-menu" aria-label="识别模式">
-                                                                <span id="category-recognition-mode-current" class="category-select-current">标识物模式</span>
+                                                                <span id="category-recognition-mode-current" class="category-select-current">自动识别</span>
                                                                 <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m6 9 6 6 6-6"/></svg>
                                                             </button>
                                                             <div id="category-recognition-mode-menu" class="category-select-menu" role="listbox" aria-label="识别模式" hidden>
-                                                                <button class="category-select-option" type="button" role="option" data-category-value="marker" aria-selected="true" tabindex="-1">
-                                                                    <span>标识物模式<small>识别标识物位置</small></span>
+                                                                <button class="category-select-option" type="button" role="option" data-category-value="auto" aria-selected="true" tabindex="-1">
+                                                                    <span>自动识别<small>默认按单片结构自动判断展示方块或容器内物品</small></span>
+                                                                    <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m5 12 4 4L19 6"/></svg>
+                                                                </button>
+                                                                <button class="category-select-option" type="button" role="option" data-category-value="marker" aria-selected="false" tabindex="-1">
+                                                                    <span>展示方块<small>按展示框或展示方块识别物品</small></span>
                                                                     <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m5 12 4 4L19 6"/></svg>
                                                                 </button>
                                                                 <button class="category-select-option" type="button" role="option" data-category-value="container-item" aria-selected="false" tabindex="-1">
-                                                                    <span>容器内物品识别<small>识别容器内物品</small></span>
+                                                                    <span>容器内物品识别<small>直接读取箱子/木桶内物品，不把周边方块当展示物</small></span>
                                                                     <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m5 12 4 4L19 6"/></svg>
                                                                 </button>
                                                                 <button class="category-select-option" type="button" role="option" data-category-value="unstackable" aria-selected="false" tabindex="-1">

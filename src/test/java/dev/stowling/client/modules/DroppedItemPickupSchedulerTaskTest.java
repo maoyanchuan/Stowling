@@ -276,6 +276,63 @@ class DroppedItemPickupSchedulerTaskTest {
         assertTrue(result.reason().contains("缓存区已满"));
     }
 
+    @Test
+    void skipsPackingBeforePlacingBoxWhenNoAuthorizedPickaxe() {
+        var access = new FakeAccess();
+        access.authorizedPickaxe = false;
+        var cacheKey = new ContainerKey(DIMENSION, new BlockPos(10, 64, 0), ContainerType.CHEST);
+        List<ItemStack> chest = emptyChest(10);
+        for (int i = 0; i < 7; i++) {
+            chest.set(i, new ItemStack(Items.COBBLESTONE, 64));
+        }
+        chest.set(7, new ItemStack(Items.DIRT, 16));
+        access.putContainer(cacheKey, chest, false);
+
+        var emptyBoxKey = new ContainerKey(DIMENSION, new BlockPos(20, 64, 0), ContainerType.CHEST);
+        List<ItemStack> emptyChest = emptyChest(9);
+        emptyChest.set(0, new ItemStack(Items.SHULKER_BOX, 1));
+        access.putContainer(emptyBoxKey, emptyChest, false);
+
+        access.addDrop(UUID.randomUUID(), new BlockPos(2, 64, 0), new ItemStack(Items.COBBLESTONE, 32));
+
+        var task = createTask(access, true, 80, CacheIntakePolicy.PackingMode.SAME_ITEM);
+        TaskStep result = runUntilFinished(task, 200);
+
+        assertEquals(TaskStep.Status.SUCCESS, result.status());
+        assertEquals(0, access.shulkerPlaces, "Must not place any shulker box when no locked pickaxe exists");
+        assertEquals(0, access.shulkerRecovers);
+        assertEquals(1, access.depositOpens);
+        assertTrue(result.reason().contains("背包中没有已锁定的镐子"));
+    }
+
+    @Test
+    void failsTaskWhenPlacedShulkerCannotBeRecovered() {
+        var access = new FakeAccess();
+        access.recoverFailure = ShulkerStatus.NO_PICKAXE;
+        var cacheKey = new ContainerKey(DIMENSION, new BlockPos(10, 64, 0), ContainerType.CHEST);
+        List<ItemStack> chest = emptyChest(10);
+        for (int i = 0; i < 7; i++) {
+            chest.set(i, new ItemStack(Items.COBBLESTONE, 64));
+        }
+        chest.set(7, new ItemStack(Items.DIRT, 16));
+        access.putContainer(cacheKey, chest, false);
+
+        var emptyBoxKey = new ContainerKey(DIMENSION, new BlockPos(20, 64, 0), ContainerType.CHEST);
+        List<ItemStack> emptyChest = emptyChest(9);
+        emptyChest.set(0, new ItemStack(Items.SHULKER_BOX, 1));
+        access.putContainer(emptyBoxKey, emptyChest, false);
+
+        access.addDrop(UUID.randomUUID(), new BlockPos(2, 64, 0), new ItemStack(Items.COBBLESTONE, 32));
+
+        var task = createTask(access, true, 80, CacheIntakePolicy.PackingMode.SAME_ITEM);
+        TaskStep result = runUntilFinished(task, 250);
+
+        assertEquals(TaskStep.Status.FAILED, result.status());
+        assertEquals(1, access.shulkerPlaces);
+        assertEquals(1, access.shulkerRecovers);
+        assertTrue(result.reason().contains("回收已放置的潜影盒失败"));
+    }
+
     private static DroppedItemPickupSchedulerTask createTask(FakeAccess access, boolean packing,
             int threshold, CacheIntakePolicy.PackingMode mode) {
         var parameters = new DroppedItemPickupParameters(
@@ -336,6 +393,8 @@ class DroppedItemPickupSchedulerTaskTest {
         private int filledShulkerSlotCount;
         private ContainerRequest lastDepositRequest;
         private BlockPos lastDropMoveTarget;
+        private boolean authorizedPickaxe = true;
+        private ShulkerStatus recoverFailure;
 
         private record DropEntry(UUID id, BlockPos pos, ItemStack stack) {
         }
@@ -396,6 +455,11 @@ class DroppedItemPickupSchedulerTaskTest {
         public boolean isEmptyShulkerSlot(int slotIndex) {
             return slotIndex >= 0 && slotIndex < 36 && !locked[slotIndex]
                     && DroppedItemPickupAccess.isEmptyShulkerStack(inventory[slotIndex]);
+        }
+
+        @Override
+        public boolean hasAuthorizedPickaxe() {
+            return authorizedPickaxe;
         }
 
         @Override
@@ -637,6 +701,10 @@ class DroppedItemPickupSchedulerTaskTest {
         @Override
         public boolean recoverShulker(UUID boxId) {
             shulkerRecovers++;
+            if (recoverFailure != null) {
+                shulkerState = new ShulkerState(recoverFailure, false, null, null, List.of());
+                return true;
+            }
             ItemStack filledBox = new ItemStack(Items.SHULKER_BOX, 1);
             filledBox.set(DataComponents.CONTAINER,
                     ItemContainerContents.fromItems(activePlacedBoxContents));

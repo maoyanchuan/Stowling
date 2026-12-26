@@ -1,13 +1,45 @@
 package dev.stowling.client.modules;
 
+import com.stowling.modules.shulker.ShulkerController;
 import java.nio.file.Path;
 import java.util.Set;
+import net.minecraft.SharedConstants;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.data.registries.VanillaRegistries;
+import net.minecraft.server.Bootstrap;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class BackpackLockStoreTest {
+    @BeforeAll
+    static void bootstrapRegistries() {
+        SharedConstants.tryDetectVersion();
+        Bootstrap.bootStrap();
+        BuiltInRegistries.DATA_COMPONENT_INITIALIZERS.build(VanillaRegistries.createLookup())
+                .forEach(components -> components.apply());
+    }
+
+    @Test
+    void defaultActorsAuthorizePickaxesForShulkerAndFoodForAutoEat() {
+        assertEquals(Set.of(ShulkerController.ACTOR),
+                BackpackBridge.defaultActorsFor(new ItemStack(Items.DIAMOND_PICKAXE)));
+        assertEquals(Set.of(ShulkerController.ACTOR),
+                BackpackBridge.defaultActorsFor(new ItemStack(Items.NETHERITE_PICKAXE)));
+        assertEquals(Set.of(AutoEatSchedulerTask.ACTOR),
+                BackpackBridge.defaultActorsFor(new ItemStack(Items.GOLDEN_CARROT)));
+        assertTrue(BackpackBridge.defaultActorsFor(new ItemStack(Items.COBBLESTONE)).isEmpty());
+
+        assertEquals(Set.of("玩家锁定（允许挖潜影盒）"),
+                BackpackBridge.lockSourcesFor(Set.of(ShulkerController.ACTOR)));
+        assertEquals(Set.of("玩家锁定（允许自动进食）"),
+                BackpackBridge.lockSourcesFor(Set.of(AutoEatSchedulerTask.ACTOR)));
+        assertEquals(Set.of("玩家锁定"), BackpackBridge.lockSourcesFor(Set.of()));
+    }
     @Test
     void persistsAndRestoresPlayerLocksAcrossSessions(@TempDir Path tempDir) {
         Path file = tempDir.resolve("stowling-backpack-locks.json");

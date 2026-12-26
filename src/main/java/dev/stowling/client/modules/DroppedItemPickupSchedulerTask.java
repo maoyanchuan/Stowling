@@ -585,6 +585,9 @@ public final class DroppedItemPickupSchedulerTask implements SchedulerTask {
             phase = access.hasStorableItems() ? Phase.DEPOSIT_CACHE : Phase.PLAN_ROUND;
             return TaskStep.running();
         }
+        if (!access.hasAuthorizedPickaxe()) {
+            return packingFailure("背包中没有已锁定的镐子，请先在背包页锁定一把镐子");
+        }
         boolean hasEmptyBoxInInv = findEmptyShulkerSlot() != null;
         int unlockedFree = unlockedEmptySlotIndexes().size();
         int availableForLoose = Math.min(MAX_SHULKER_SLOTS,
@@ -826,7 +829,29 @@ public final class DroppedItemPickupSchedulerTask implements SchedulerTask {
             phase = Phase.PACK_FILL_BOX;
             return TaskStep.running();
         }
-        return packingFailure("放置潜影盒失败：" + state.status());
+        return packingFailure("放置潜影盒失败：" + describeShulkerFailure(state.status()));
+    }
+
+    private static String describeShulkerFailure(ShulkerStatus status) {
+        if (status == null) {
+            return "未知状态";
+        }
+        return switch (status) {
+            case NO_PICKAXE -> "背包中没有已锁定的镐子";
+            case NO_SPACE -> "背包工作区没有可用空位";
+            case NO_HOTBAR -> "快捷栏没有可用空位";
+            case UNREACHABLE -> "无法到达潜影盒位置";
+            case NO_SITE, UNSAFE_SITE -> "附近没有安全的放盒位置";
+            case TOOL_CHANGED -> "挖掘过程中镐子发生变化";
+            case BREAK_TIMEOUT -> "挖掘潜影盒超时";
+            case PICKUP_UNCONFIRMED -> "未能确认拾取潜影盒";
+            case PLACEMENT_UNCONFIRMED -> "未能确认放置潜影盒";
+            case INVALID_BOX, BOX_CHANGED -> "潜影盒物品状态变化";
+            case BUSY -> "潜影盒操作正忙";
+            case WRONG_DIMENSION, SESSION_CHANGED -> "世界或维度状态发生变化";
+            case CANCELLED -> "操作已取消";
+            default -> "执行未完成";
+        };
     }
 
     private TaskStep tickPackFillBox() {
@@ -900,7 +925,13 @@ public final class DroppedItemPickupSchedulerTask implements SchedulerTask {
                         entry.box() != null && entry.box().id().equals(placedBox.id())
                                 && entry.status() == ShulkerStatus.SUCCESS);
         if (!recovered) {
-            return packingFailure("回收潜影盒失败：" + state.status());
+            shulkerStarted = false;
+            containerStarted = false;
+            moveStarted = false;
+            movedToActiveContainer = false;
+            return TaskStep.failed("回收已放置的潜影盒失败（"
+                    + describeShulkerFailure(state.status())
+                    + "），请检查地面潜影盒并确认背包已锁定镐子且留有空位");
         }
         placedBox = null;
         fullThisCycle.clear();

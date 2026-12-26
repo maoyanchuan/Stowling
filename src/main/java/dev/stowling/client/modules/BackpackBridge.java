@@ -3,6 +3,7 @@ package dev.stowling.client.modules;
 import com.stowling.modules.inventory.InventoryController;
 import com.stowling.modules.inventory.InventoryResult;
 import com.stowling.modules.inventory.InventorySlot;
+import com.stowling.modules.shulker.ShulkerController;
 import dev.stowling.automation.ItemIdentity;
 import dev.stowling.automation.PlayerInventorySlot;
 import dev.stowling.client.automation.AutoEatFoodCatalog;
@@ -25,12 +26,14 @@ import java.util.function.Supplier;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.tags.ItemTags;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.ItemContainerContents;
 
 public final class BackpackBridge {
     private static final String LOCK_SOURCE_PLAYER = "玩家锁定";
     private static final String LOCK_SOURCE_AUTO_EAT = "玩家锁定（允许自动进食）";
+    private static final String LOCK_SOURCE_SHULKER = "玩家锁定（允许挖潜影盒）";
     private final Minecraft minecraft;
     private final InventoryController inventory;
     private final BooleanSupplier busy;
@@ -97,8 +100,11 @@ public final class BackpackBridge {
             }
             Set<String> actors = entry.getValue().allowedActors();
             ItemStack live = minecraft.player.getInventory().getItem(index);
-            if (actors.isEmpty() && AutoEatFoodCatalog.edible(live)) {
-                actors = Set.of(AutoEatSchedulerTask.ACTOR);
+            if (actors.isEmpty()) {
+                actors = defaultActorsFor(live);
+                if (!actors.isEmpty()) {
+                    lockStore.saveSlot(playerId, index, entry.getValue().itemId(), actors);
+                }
             }
             inventory.lock(index, current.revision(), actors);
         }
@@ -157,9 +163,7 @@ public final class BackpackBridge {
             if (slot.locked()) {
                 lockedSlots.add(index);
                 aggregate.protectedCount += live.getCount();
-                String source = slot.allowedActors().contains(AutoEatSchedulerTask.ACTOR)
-                        ? LOCK_SOURCE_AUTO_EAT : LOCK_SOURCE_PLAYER;
-                lockSources.put(index, Set.of(source));
+                lockSources.put(index, lockSourcesFor(slot.allowedActors()));
             }
         }
         var responseItems = items.values().stream()
@@ -194,10 +198,9 @@ public final class BackpackBridge {
             throw new IllegalArgumentException("请选择一组物品");
         }
         ItemStack live = minecraft.player.getInventory().getItem(slotIndex);
+        Set<String> actors = locked ? defaultActorsFor(live) : Set.of();
         InventoryResult result;
         if (locked) {
-            Set<String> actors = AutoEatFoodCatalog.edible(live)
-                    ? Set.of(AutoEatSchedulerTask.ACTOR) : Set.of();
             result = inventory.lock(slotIndex, slot.revision(), actors);
         } else {
             result = inventory.unlock(slotIndex, slot.revision());
@@ -212,8 +215,6 @@ public final class BackpackBridge {
             String playerId = minecraft.player.getUUID().toString();
             if (locked) {
                 String itemId = BuiltInRegistries.ITEM.getKey(live.getItem()).toString();
-                Set<String> actors = AutoEatFoodCatalog.edible(live)
-                        ? Set.of(AutoEatSchedulerTask.ACTOR) : Set.of();
                 lockStore.saveSlot(playerId, slotIndex, itemId, actors);
             } else {
                 lockStore.removeSlot(playerId, slotIndex);
@@ -287,6 +288,45 @@ public final class BackpackBridge {
             }
             throw new IllegalStateException("读取背包状态失败", cause);
         }
+    }
+
+    static Set<String> defaultActorsFor(ItemStack live) {
+        if (live == null || live.isEmpty()) {
+            return Set.of();
+        }
+        var actors = new LinkedHashSet<String>();
+        if (AutoEatFoodCatalog.edible(live)) {
+            actors.add(AutoEatSchedulerTask.ACTOR);
+        }
+        if (isPickaxe(live)) {
+            actors.add(ShulkerController.ACTOR);
+        }
+        return actors.isEmpty() ? Set.of() : Set.copyOf(actors);
+    }
+
+    static boolean isPickaxe(ItemStack live) {
+        if (live == null || live.isEmpty()) {
+            return false;
+        }
+        if (live.is(ItemTags.PICKAXES)) {
+            return true;
+        }
+        String path = BuiltInRegistries.ITEM.getKey(live.getItem()).getPath();
+        return path.endsWith("_pickaxe");
+    }
+
+    static Set<String> lockSourcesFor(Set<String> allowedActors) {
+        if (allowedActors == null || allowedActors.isEmpty()) {
+            return Set.of(LOCK_SOURCE_PLAYER);
+        }
+        var sources = new LinkedHashSet<String>();
+        if (allowedActors.contains(AutoEatSchedulerTask.ACTOR)) {
+            sources.add(LOCK_SOURCE_AUTO_EAT);
+        }
+        if (allowedActors.contains(ShulkerController.ACTOR)) {
+            sources.add(LOCK_SOURCE_SHULKER);
+        }
+        return sources.isEmpty() ? Set.of(LOCK_SOURCE_PLAYER) : Set.copyOf(sources);
     }
 
     private static PlayerInventoryResponse unavailable() {

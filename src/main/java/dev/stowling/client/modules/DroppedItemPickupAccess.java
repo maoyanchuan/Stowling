@@ -12,6 +12,7 @@ import com.stowling.modules.scan.ScanListener;
 import com.stowling.modules.scan.ScanRequest;
 import com.stowling.modules.scan.ScanState;
 import com.stowling.modules.scheduler.SchedulerServices;
+import com.stowling.modules.shulker.ShulkerController;
 import com.stowling.modules.shulker.ShulkerState;
 import com.stowling.modules.warehouse.WarehouseScope;
 import java.time.Instant;
@@ -24,6 +25,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
+import net.minecraft.tags.ItemTags;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.ItemStack;
@@ -38,6 +40,10 @@ public interface DroppedItemPickupAccess {
     List<InventorySlot> inventorySlots();
 
     boolean isEmptyShulkerSlot(int slotIndex);
+
+    default boolean hasAuthorizedPickaxe() {
+        return true;
+    }
 
     boolean startScan(ScanRequest request, ScanListener listener);
 
@@ -158,6 +164,24 @@ public interface DroppedItemPickupAccess {
                 return false;
             }
             return isEmptyShulkerStack(player.getInventory().getItem(slotIndex));
+        }
+
+        @Override
+        public boolean hasAuthorizedPickaxe() {
+            var player = minecraft.player;
+            if (player == null) {
+                return false;
+            }
+            var shulkerAccess = services.inventory().forActor(ShulkerController.ACTOR);
+            for (InventorySlot slot : services.inventory().slots()) {
+                if (slot.locked()
+                        && slot.allowedActors().contains(ShulkerController.ACTOR)
+                        && shulkerAccess.canUse(slot.index())
+                        && player.getInventory().getItem(slot.index()).is(ItemTags.PICKAXES)) {
+                    return true;
+                }
+            }
+            return false;
         }
 
         @Override

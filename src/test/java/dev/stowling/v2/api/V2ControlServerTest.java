@@ -1183,6 +1183,22 @@ class V2ControlServerTest {
                     .read().config().autoClassifyTasks().getFirst().remainderPolicy();
             assertTrue(packingOff.overflowEnabled());
             assertFalse(packingOff.overflowPackingEnabled());
+
+            String pickupBody = """
+                    {"name":"PickupPack","kind":"PICKUP","enabled":false,
+                    "collectionEnabled":true,"classificationEnabled":false,
+                    "detection":{"coordinateRef":"region:%s","pickupRadius":null,"intervalSeconds":5},
+                    "cacheLocationRef":"region:%s","classificationAreas":[],
+                    "collectionPriority":"NORMAL",
+                    "cachePolicy":{"enabled":true,"mode":"PACK_FIRST","thresholdPercent":75,
+                    "emptyBoxSourceRef":"coordinate:%s","packingMode":"MIXED_ITEM"}}
+                    """.formatted(robotRegion.id(), region.id(), point.id());
+            var pickupRes = fixture.send("/v1/auto-classify-tasks", "POST", pickupBody);
+            assertEquals(201, pickupRes.statusCode());
+            var pickupPolicy = object(pickupRes).getAsJsonObject("item").getAsJsonObject("cachePolicy");
+            assertTrue(pickupPolicy.get("enabled").getAsBoolean());
+            assertEquals("coordinate:" + point.id(), pickupPolicy.get("emptyBoxSourceRef").getAsString());
+            assertEquals("MIXED_ITEM", pickupPolicy.get("packingMode").getAsString());
         }
     }
 

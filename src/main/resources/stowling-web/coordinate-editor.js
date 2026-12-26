@@ -1455,29 +1455,51 @@
     function bindValidatedCoordinateTriple(...inputs) {
         if (inputs.length !== 3 || inputs.some(input => !input)) return;
         if (inputs.some(input => input.dataset.validatedTriple === "true")) return;
+        let lastHandledAt = 0;
+        const handleRawText = (event, raw, strictReject) => {
+            const trimmed = String(raw || "").trim();
+            if (!trimmed || /^[+-]?\d+$/.test(trimmed)) return;
+            const values = parseStrictCoordinateTriple(trimmed);
+            if (!values) {
+                if (strictReject || S.isSetblockCommand?.(trimmed)) {
+                    event.preventDefault();
+                    setStatus("粘贴坐标需要包含 3 个有效整数（X Y Z），已保留原数值。", "error");
+                }
+                return;
+            }
+            event.preventDefault();
+            lastHandledAt = Date.now();
+            inputs.forEach((control, index) => {
+                control.value = String(values[index]);
+                control.classList.remove("is-pasted");
+                void control.offsetWidth;
+                control.classList.add("is-pasted");
+            });
+            inputs.forEach(control => {
+                control.dispatchEvent(new Event("input", {bubbles: true}));
+                control.dispatchEvent(new Event("change", {bubbles: true}));
+            });
+            try {
+                inputs[0].focus();
+                inputs[0].select?.();
+            } catch {
+                // Ignore browser selection restrictions on numeric inputs.
+            }
+        };
         for (const input of inputs) {
             input.dataset.validatedTriple = "true";
             input.addEventListener("paste", event => {
-                const raw = event.clipboardData?.getData("text") || "";
-                const trimmed = raw.trim();
-                if (!trimmed || /^[+-]?\d+$/.test(trimmed)) return;
-                const values = parseStrictCoordinateTriple(trimmed);
-                if (!values) {
-                    event.preventDefault();
-                    setStatus("粘贴坐标需要包含 3 个有效整数（X Y Z），已保留原数值。", "error");
-                    return;
+                handleRawText(event, event.clipboardData?.getData("text") || "", true);
+            });
+            input.addEventListener("beforeinput", event => {
+                if (Date.now() - lastHandledAt < 50) return;
+                const raw = event.data ?? event.dataTransfer?.getData?.("text") ?? "";
+                if (!raw || /^[+-]?\d+$/.test(raw.trim())) return;
+                const fromPaste = event.inputType === "insertFromPaste"
+                    || event.inputType === "insertFromDrop";
+                if (fromPaste || S.isSetblockCommand?.(raw) || parseStrictCoordinateTriple(raw)) {
+                    handleRawText(event, raw, fromPaste);
                 }
-                event.preventDefault();
-                inputs.forEach((control, index) => {
-                    control.value = String(values[index]);
-                    control.classList.remove("is-pasted");
-                    void control.offsetWidth;
-                    control.classList.add("is-pasted");
-                    control.dispatchEvent(new Event("input", {bubbles: true}));
-                    control.dispatchEvent(new Event("change", {bubbles: true}));
-                });
-                inputs[0].focus();
-                inputs[0].select?.();
             });
         }
     }
@@ -4469,25 +4491,38 @@
                 syncPickerView();
             }
 
+            let lastSupportPasteAt = 0;
+            const handleSupportPaste = (event, raw) => {
+                const trimmed = String(raw || "").trim();
+                if (!trimmed || /^[+-]?\d+$/.test(trimmed)) return;
+                const values = parseSupportCoordPaste(trimmed);
+                event.preventDefault();
+                lastSupportPasteAt = Date.now();
+                if (!values) {
+                    pasteErrorMessage = "粘贴内容无法识别为 3 个坐标数字（X Y Z），已保留原输入。";
+                    syncPickerView();
+                    return;
+                }
+                pasteErrorMessage = "";
+                [axisInputs.x, axisInputs.y, axisInputs.z].forEach((control, idx) => {
+                    control.value = String(values[idx]);
+                });
+                handleCoordInputChange();
+            };
             for (const axis of axes) {
                 const input = axisInputs[axis.key];
                 input.addEventListener("input", handleCoordInputChange);
                 input.addEventListener("paste", event => {
-                    const raw = event.clipboardData?.getData("text") || "";
-                    const trimmed = raw.trim();
-                    if (!trimmed || /^[+-]?\d+$/.test(trimmed)) return;
-                    const values = parseSupportCoordPaste(trimmed);
-                    event.preventDefault();
-                    if (!values) {
-                        pasteErrorMessage = "粘贴内容无法识别为 3 个坐标数字（X Y Z），已保留原输入。";
-                        syncPickerView();
-                        return;
+                    handleSupportPaste(event, event.clipboardData?.getData("text") || "");
+                });
+                input.addEventListener("beforeinput", event => {
+                    if (Date.now() - lastSupportPasteAt < 50) return;
+                    const raw = event.data ?? event.dataTransfer?.getData?.("text") ?? "";
+                    if (!raw || /^[+-]?\d+$/.test(raw.trim())) return;
+                    if (event.inputType === "insertFromPaste" || event.inputType === "insertFromDrop"
+                            || S.isSetblockCommand?.(raw) || parseSupportCoordPaste(raw)) {
+                        handleSupportPaste(event, raw);
                     }
-                    pasteErrorMessage = "";
-                    [axisInputs.x, axisInputs.y, axisInputs.z].forEach((control, idx) => {
-                        control.value = String(values[idx]);
-                    });
-                    handleCoordInputChange();
                 });
                 input.addEventListener("keydown", event => {
                     if (event.key === "Enter") {

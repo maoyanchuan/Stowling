@@ -114,6 +114,34 @@ abstract class MenuScreen extends Screen {
         return addRenderableWidget(input);
     }
 
+    EditBox addCoordinateInput(Component hint, int x, int y, int width, String value,
+            Consumer<String> changed, Consumer<int[]> onTriplePasted) {
+        var input = new EditBox(font, x, y, width, HEIGHT, hint);
+        input.setMaxLength(256);
+        input.setHint(hint);
+        input.setValue(value);
+        input.setResponder(text -> {
+            int[] parsed = parsePastedCoordinate(text);
+            if (parsed != null && onTriplePasted != null) {
+                onTriplePasted.accept(parsed);
+                return;
+            }
+            changed.accept(text);
+        });
+        return addRenderableWidget(input);
+    }
+
+    private static int[] parsePastedCoordinate(String text) {
+        if (text == null) {
+            return null;
+        }
+        int slash = text.toLowerCase(Locale.ROOT).indexOf("/setblock");
+        if (slash >= 0) {
+            return MenuItems.parseCoordinateTriple(text.substring(slash));
+        }
+        return MenuItems.parseCoordinateTriple(text);
+    }
+
     CycleButton<Boolean> addToggle(Component label, int x, int y, int width, boolean value,
             Consumer<Boolean> changed) {
         var on = Component.translatable("options.on").withStyle(ChatFormatting.GREEN);

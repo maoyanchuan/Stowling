@@ -102,17 +102,41 @@ final class RegionEditorScreen extends MenuScreen {
         int boxW = 90;
         int cornerY = y + 12;
 
-        x1Box = addInput(Component.literal("X1"), col1X, cornerY, boxW, x1, v -> x1 = v);
-        y1Box = addInput(Component.literal("Y1"), col1X, cornerY + ROW, boxW, y1, v -> y1 = v);
-        z1Box = addInput(Component.literal("Z1"), col1X, cornerY + ROW * 2, boxW, z1, v -> z1 = v);
+        x1Box = addCoordinateInput(Component.literal("X1"), col1X, cornerY, boxW, x1, v -> x1 = v,
+                parsed -> {
+                    setCorner(true, parsed[0], parsed[1], parsed[2]);
+                    setFeedback(label("pasted_coords"), false);
+                });
+        y1Box = addCoordinateInput(Component.literal("Y1"), col1X, cornerY + ROW, boxW, y1,
+                v -> y1 = v, parsed -> {
+                    setCorner(true, parsed[0], parsed[1], parsed[2]);
+                    setFeedback(label("pasted_coords"), false);
+                });
+        z1Box = addCoordinateInput(Component.literal("Z1"), col1X, cornerY + ROW * 2, boxW, z1,
+                v -> z1 = v, parsed -> {
+                    setCorner(true, parsed[0], parsed[1], parsed[2]);
+                    setFeedback(label("pasted_coords"), false);
+                });
         addButton(label("fill_feet"), col1X, cornerY + ROW * 3 + 2, 44, () -> fillFeet(true));
         addButton(label("fill_crosshair"), col1X + 46, cornerY + ROW * 3 + 2, 44,
                 () -> fillCrosshair(true));
         addButton(label("paste_f3i"), col1X, cornerY + ROW * 4 + 4, 90, () -> pasteF3I(true));
 
-        x2Box = addInput(Component.literal("X2"), col2X, cornerY, boxW, x2, v -> x2 = v);
-        y2Box = addInput(Component.literal("Y2"), col2X, cornerY + ROW, boxW, y2, v -> y2 = v);
-        z2Box = addInput(Component.literal("Z2"), col2X, cornerY + ROW * 2, boxW, z2, v -> z2 = v);
+        x2Box = addCoordinateInput(Component.literal("X2"), col2X, cornerY, boxW, x2, v -> x2 = v,
+                parsed -> {
+                    setCorner(false, parsed[0], parsed[1], parsed[2]);
+                    setFeedback(label("pasted_coords"), false);
+                });
+        y2Box = addCoordinateInput(Component.literal("Y2"), col2X, cornerY + ROW, boxW, y2,
+                v -> y2 = v, parsed -> {
+                    setCorner(false, parsed[0], parsed[1], parsed[2]);
+                    setFeedback(label("pasted_coords"), false);
+                });
+        z2Box = addCoordinateInput(Component.literal("Z2"), col2X, cornerY + ROW * 2, boxW, z2,
+                v -> z2 = v, parsed -> {
+                    setCorner(false, parsed[0], parsed[1], parsed[2]);
+                    setFeedback(label("pasted_coords"), false);
+                });
         addButton(label("fill_feet"), col2X, cornerY + ROW * 3 + 2, 44, () -> fillFeet(false));
         addButton(label("fill_crosshair"), col2X + 46, cornerY + ROW * 3 + 2, 44,
                 () -> fillCrosshair(false));

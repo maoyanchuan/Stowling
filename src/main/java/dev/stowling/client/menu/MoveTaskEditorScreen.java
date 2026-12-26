@@ -106,10 +106,12 @@ final class MoveTaskEditorScreen extends MenuScreen {
                     v -> interactWithTarget = v);
         } else {
             int cw = 80;
-            xBox = addInput(Component.literal("X"), fx, y, cw, xText, v -> xText = v);
-            yBox = addInput(Component.literal("Y"), fx + cw + 6, y, cw, yText, v -> yText = v);
-            zBox = addInput(Component.literal("Z"), fx + (cw + 6) * 2, y, cw, zText,
-                    v -> zText = v);
+            xBox = addCoordinateInput(Component.literal("X"), fx, y, cw, xText, v -> xText = v,
+                    parsed -> setCoords(parsed[0], parsed[1], parsed[2]));
+            yBox = addCoordinateInput(Component.literal("Y"), fx + cw + 6, y, cw, yText,
+                    v -> yText = v, parsed -> setCoords(parsed[0], parsed[1], parsed[2]));
+            zBox = addCoordinateInput(Component.literal("Z"), fx + (cw + 6) * 2, y, cw, zText,
+                    v -> zText = v, parsed -> setCoords(parsed[0], parsed[1], parsed[2]));
             y += ROW + 2;
             addButton(label("fill_feet"), fx, y, 64, this::fillFeet);
             addButton(label("fill_crosshair"), fx + 68, y, 64, this::fillCrosshair);

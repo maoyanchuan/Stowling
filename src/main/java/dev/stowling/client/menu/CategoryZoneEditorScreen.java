@@ -158,17 +158,41 @@ final class CategoryZoneEditorScreen extends MenuScreen {
         y += ROW + 4;
 
         int boxW = 66;
-        x1Box = addInput(Component.literal("X1"), fieldX, y, boxW, x1, v -> x1 = v);
-        y1Box = addInput(Component.literal("Y1"), fieldX + 70, y, boxW, y1, v -> y1 = v);
-        z1Box = addInput(Component.literal("Z1"), fieldX + 140, y, boxW, z1, v -> z1 = v);
+        x1Box = addCoordinateInput(Component.literal("X1"), fieldX, y, boxW, x1, v -> x1 = v,
+                parsed -> {
+                    setCorner(true, parsed[0], parsed[1], parsed[2]);
+                    setFeedback(label("pasted_coords"), false);
+                });
+        y1Box = addCoordinateInput(Component.literal("Y1"), fieldX + 70, y, boxW, y1, v -> y1 = v,
+                parsed -> {
+                    setCorner(true, parsed[0], parsed[1], parsed[2]);
+                    setFeedback(label("pasted_coords"), false);
+                });
+        z1Box = addCoordinateInput(Component.literal("Z1"), fieldX + 140, y, boxW, z1, v -> z1 = v,
+                parsed -> {
+                    setCorner(true, parsed[0], parsed[1], parsed[2]);
+                    setFeedback(label("pasted_coords"), false);
+                });
         addButton(label("fill_feet"), fieldX + 210, y, 44, () -> fillFeet(true));
         addButton(label("fill_crosshair"), fieldX + 256, y, 44, () -> fillCrosshair(true));
         addButton(label("paste_f3i"), fieldX + 302, y, 60, () -> pasteF3I(true));
         y += ROW + 2;
 
-        x2Box = addInput(Component.literal("X2"), fieldX, y, boxW, x2, v -> x2 = v);
-        y2Box = addInput(Component.literal("Y2"), fieldX + 70, y, boxW, y2, v -> y2 = v);
-        z2Box = addInput(Component.literal("Z2"), fieldX + 140, y, boxW, z2, v -> z2 = v);
+        x2Box = addCoordinateInput(Component.literal("X2"), fieldX, y, boxW, x2, v -> x2 = v,
+                parsed -> {
+                    setCorner(false, parsed[0], parsed[1], parsed[2]);
+                    setFeedback(label("pasted_coords"), false);
+                });
+        y2Box = addCoordinateInput(Component.literal("Y2"), fieldX + 70, y, boxW, y2, v -> y2 = v,
+                parsed -> {
+                    setCorner(false, parsed[0], parsed[1], parsed[2]);
+                    setFeedback(label("pasted_coords"), false);
+                });
+        z2Box = addCoordinateInput(Component.literal("Z2"), fieldX + 140, y, boxW, z2, v -> z2 = v,
+                parsed -> {
+                    setCorner(false, parsed[0], parsed[1], parsed[2]);
+                    setFeedback(label("pasted_coords"), false);
+                });
         addButton(label("fill_feet"), fieldX + 210, y, 44, () -> fillFeet(false));
         addButton(label("fill_crosshair"), fieldX + 256, y, 44, () -> fillCrosshair(false));
         addButton(label("paste_f3i"), fieldX + 302, y, 60, () -> pasteF3I(false));

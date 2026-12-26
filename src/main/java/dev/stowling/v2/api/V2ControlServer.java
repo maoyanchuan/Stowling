@@ -1334,15 +1334,26 @@ public final class V2ControlServer implements AutoCloseable {
     private static dev.stowling.v2.model.CacheIntakePolicy cachePolicy(JsonObject json) {
         if (!json.has("cachePolicy") || json.get("cachePolicy").isJsonNull()) return null;
         JsonObject policy = jsonObject(json.get("cachePolicy"), "cachePolicy");
-        requireFieldsAny(policy, Set.of("enabled", "mode", "thresholdPercent"),
-                Set.of("mode", "thresholdPercent"));
+        requireFieldsAny(policy,
+                Set.of("enabled", "mode", "thresholdPercent", "emptyBoxSourceRef", "packingMode"),
+                Set.of("thresholdPercent"));
         try {
+            String rawMode = optionalString(policy, "mode");
+            var mode = rawMode == null
+                    ? dev.stowling.v2.model.CacheIntakePolicy.Mode.PACK_FIRST
+                    : dev.stowling.v2.model.CacheIntakePolicy.Mode.valueOf(rawMode);
+            String rawPackingMode = optionalString(policy, "packingMode");
+            var packingMode = rawPackingMode == null
+                    ? dev.stowling.v2.model.CacheIntakePolicy.PackingMode.SAME_ITEM
+                    : dev.stowling.v2.model.CacheIntakePolicy.PackingMode.valueOf(rawPackingMode);
             return new dev.stowling.v2.model.CacheIntakePolicy(
                     optionalBoolean(policy, "enabled"),
-                    dev.stowling.v2.model.CacheIntakePolicy.Mode.valueOf(string(policy, "mode")),
-                    integer(policy, "thresholdPercent"));
+                    mode,
+                    integer(policy, "thresholdPercent"),
+                    optionalString(policy, "emptyBoxSourceRef"),
+                    packingMode);
         } catch (IllegalArgumentException exception) {
-            throw new V2ValidationException("请选择有效的缓存策略和 1 到 100 的容量百分比");
+            throw new V2ValidationException("请选择有效的缓存打包策略和 1 到 100 的容量百分比");
         }
     }
 

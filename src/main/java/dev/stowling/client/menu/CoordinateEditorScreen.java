@@ -89,11 +89,21 @@ final class CoordinateEditorScreen extends MenuScreen {
         y += ROW + 2;
 
         int coordWidth = 76;
-        xBox = addInput(Component.literal("X"), fieldX, y, coordWidth, xText, v -> xText = v);
-        yBox = addInput(Component.literal("Y"), fieldX + coordWidth + 6, y, coordWidth,
-                yText, v -> yText = v);
-        zBox = addInput(Component.literal("Z"), fieldX + (coordWidth + 6) * 2, y, coordWidth,
-                zText, v -> zText = v);
+        xBox = addCoordinateInput(Component.literal("X"), fieldX, y, coordWidth, xText,
+                v -> xText = v, parsed -> {
+                    setCoords(parsed[0], parsed[1], parsed[2]);
+                    setFeedback(label("pasted_coords"), false);
+                });
+        yBox = addCoordinateInput(Component.literal("Y"), fieldX + coordWidth + 6, y, coordWidth,
+                yText, v -> yText = v, parsed -> {
+                    setCoords(parsed[0], parsed[1], parsed[2]);
+                    setFeedback(label("pasted_coords"), false);
+                });
+        zBox = addCoordinateInput(Component.literal("Z"), fieldX + (coordWidth + 6) * 2, y,
+                coordWidth, zText, v -> zText = v, parsed -> {
+                    setCoords(parsed[0], parsed[1], parsed[2]);
+                    setFeedback(label("pasted_coords"), false);
+                });
         y += ROW + 2;
 
         addButton(label("fill_feet"), fieldX, y, 80, this::fillFeet);

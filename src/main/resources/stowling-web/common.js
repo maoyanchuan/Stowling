@@ -2251,23 +2251,43 @@
         if (inputs.some((input) => input.dataset.coordinateTriple === "true")) {
             return;
         }
+        let lastHandledAt = 0;
+        const applyRawText = (event, raw) => {
+            const text = String(raw || "");
+            const values = parseCoordinateTriple(text);
+            if (!values) {
+                if (isSetblockCommand(text)) event.preventDefault();
+                return false;
+            }
+            event.preventDefault();
+            lastHandledAt = Date.now();
+            inputs.forEach((control, index) => {
+                control.value = String(values[index]);
+            });
+            inputs.forEach((control) => {
+                control.dispatchEvent(new Event("input", { bubbles: true }));
+                control.dispatchEvent(new Event("change", { bubbles: true }));
+            });
+            try {
+                inputs[0].focus();
+                inputs[0].select?.();
+            } catch {
+                // Ignore browser selection restrictions on numeric inputs.
+            }
+            return true;
+        };
         for (const input of inputs) {
             input.dataset.coordinateTriple = "true";
             input.addEventListener("paste", (event) => {
-                const raw = event.clipboardData?.getData("text") || "";
-                const values = parseCoordinateTriple(raw);
-                if (!values) {
-                    if (isSetblockCommand(raw)) event.preventDefault();
-                    return;
+                applyRawText(event, event.clipboardData?.getData("text") || "");
+            });
+            input.addEventListener("beforeinput", (event) => {
+                if (Date.now() - lastHandledAt < 50) return;
+                const raw = event.data ?? event.dataTransfer?.getData?.("text") ?? "";
+                if (!raw || /^[+-]?\d+$/.test(raw.trim())) return;
+                if (isSetblockCommand(raw) || parseCoordinateTriple(raw)) {
+                    applyRawText(event, raw);
                 }
-                event.preventDefault();
-                inputs.forEach((control, index) => {
-                    control.value = String(values[index]);
-                    control.dispatchEvent(new Event("input", { bubbles: true }));
-                    control.dispatchEvent(new Event("change", { bubbles: true }));
-                });
-                inputs[0].focus();
-                inputs[0].select();
             });
         }
     }

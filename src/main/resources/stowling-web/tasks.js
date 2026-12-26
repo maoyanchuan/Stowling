@@ -7,7 +7,7 @@
     const Move = window.StowlingMoveTaskModel;
     const Coordinates = window.StowlingCoordinateModel;
     const Autosave = window.StowlingTaskAutosave;
-    const taskLogs = Monitor.createLogBuffer(300);
+    const taskLogs = Monitor.createLogBuffer(200);
     const state = {
         triggerStatuses: [],
         modules: [],
@@ -1280,11 +1280,13 @@
         const refresh = Monitor.refreshProgress(run);
         if (refresh) {
             const { title, done, total } = refresh;
+            const completed = total ? Math.min(done, total) : 0;
+            const percent = total ? Math.round(completed * 100 / total) : 0;
             return {
                 title,
-                tone: total ? "running" : "flowing",
-                filled: total ? Math.floor(segmentCount * done / total) : 0,
-                label: total ? `${done}/${total}` : "扫描中"
+                tone: total ? (completed > 0 ? "running" : "flowing") : "flowing",
+                filled: total ? Math.floor(segmentCount * completed / total) : 0,
+                label: total ? `${completed} / ${total}（${percent}%）` : "扫描中"
             };
         }
         const restock = Monitor.restockProgress?.(run);
@@ -1300,19 +1302,20 @@
         const label = progressStatusText(run);
         if (run.state === "QUEUED") return { tone: "queued", filled: 0, label };
         if (run.state === "SUCCEEDED") return { tone: "succeeded", filled: segmentCount, label };
-        // A single step can contain an entire round, with no measurable fraction.
         const total = run.totalSteps;
         const done = run.completedSteps;
-        const known = Number.isInteger(total) && total > 1 && Number.isInteger(done) && done >= 0;
+        const known = Number.isInteger(total) && Number.isInteger(done) && done >= 0
+            && (total > 1 || (total === 1 && run.state === "RUNNING"));
         const completed = known ? Math.min(done, total) : 0;
         const filled = known ? Math.floor(segmentCount * completed / total) : 0;
+        const percent = known ? Math.round(completed * 100 / total) : 0;
         const tone = {
             FAILED: "failed", INTERRUPTION_FAILED: "failed",
             CANCELLED: "cancelled", PREEMPTED: "cancelled", SKIPPED: "cancelled",
             WAITING: !known && /^正在/.test(run.message) ? "flowing" : "warning",
             INTERRUPTING: "warning"
-        }[run.state] || (known ? "running" : "flowing");
-        return { tone, filled, label: known ? `${label} · ${completed} / ${total}` : label };
+        }[run.state] || (known ? (completed > 0 ? "running" : "flowing") : "flowing");
+        return { tone, filled, label: known ? `${label} · ${completed} / ${total}（${percent}%）` : label };
     }
 
     /**

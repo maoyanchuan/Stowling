@@ -13,6 +13,7 @@ import dev.stowling.v2.model.TaskPriority;
 import dev.stowling.v2.model.TaskSchedule;
 import dev.stowling.v2.model.TaskStep;
 import dev.stowling.v2.model.TaskTriggerDefinition;
+import dev.stowling.v2.runtime.TaskActivityLog.Kind;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneId;
@@ -23,6 +24,8 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -54,8 +57,140 @@ class TaskRunCoordinatorTest {
         runs.tick();
         assertEquals(1, scheduler.cancelled);
         assertEquals(TaskRunState.CANCELLED, runs.runs().runs().getFirst().state());
-        assertEquals(TaskActivityLog.Kind.RESULT, runs.runs().activity().getLast().kind());
+        var activity = runs.runs().activity();
+        assertEquals(List.of(Kind.START, Kind.STAGE, Kind.WARNING, Kind.RESULT),
+                activity.stream().map(TaskActivityLog.Entry::kind).toList());
+        assertEquals(TaskRunState.INTERRUPTING, activity.get(2).state());
+        assertEquals(TaskRunState.CANCELLED, activity.getLast().state());
         assertTrue(runs.clearHistory().runs().isEmpty());
+        assertTrue(runs.runs().activity().isEmpty());
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {3, 100})
+    void keepsOneLiveStageAndReplacesItWithTheResult(int total) {
+        var run = runs.submit(AppConfig.empty(), task, null);
+        var start = runs.runs().activity().getFirst();
+        for (int done = 0; done < total; done++) {
+            for (String action : List.of("前往容器", "读取容器")) {
+                int percent = (int) Math.round(done * 100.0 / total);
+                assertProgress(action, done, total,
+                        action + " · " + done + " / " + total + "（" + percent + "%）");
+            }
+        }
+        assertProgress("刷新完成", total, total, "刷新完成 · " + total + " / " + total + "（100%）");
+        var lastStage = runs.runs().activity().getLast();
+        long version = versions.version(SyncVersionTracker.Domain.RUNTIME);
+        scheduler.status = SchedulerTaskStatus.SUCCESS;
+        scheduler.reason = "刷新完成：刷新" + total + "个";
+        scheduler.time = scheduler.time.plusMillis(50);
+        runs.tick();
+
+        var activity = runs.runs().activity();
+        assertEquals(2, activity.size());
+        assertEquals(start, activity.getFirst());
+        var result = activity.getLast();
+        assertEquals(run.runId(), result.runId());
+        assertEquals(Kind.RESULT, result.kind());
+        assertEquals(TaskRunState.SUCCEEDED, result.state());
+        assertEquals(scheduler.reason, result.message());
+        assertTrue(result.id() > lastStage.id());
+        assertTrue(result.time().isAfter(lastStage.time()));
+        assertTrue(versions.version(SyncVersionTracker.Domain.RUNTIME) > version);
+    }
+
+    private void assertProgress(String phase, int done, int total, String expected) {
+        var previous = runs.runs().activity().getLast();
+        long version = versions.version(SyncVersionTracker.Domain.RUNTIME);
+        scheduler.time = scheduler.time.plusMillis(50);
+        scheduler.progress = new TaskProgress(phase, done, total, null);
+        runs.tick();
+
+        var response = runs.runs();
+        var snapshot = response.runs().getFirst();
+        assertEquals(phase, snapshot.message());
+        assertEquals(done, snapshot.completedSteps());
+        assertEquals(Math.max(0, total), snapshot.totalSteps());
+        assertEquals(2, response.activity().size());
+        assertEquals(Kind.START, response.activity().getFirst().kind());
+        var stage = response.activity().getLast();
+        assertEquals(snapshot.runId(), stage.runId());
+        assertEquals(Kind.STAGE, stage.kind());
+        assertEquals(TaskRunState.RUNNING, stage.state());
+        assertEquals(expected, stage.message());
+        assertTrue(stage.id() > previous.id());
+        assertTrue(stage.time().isAfter(previous.time()));
+        assertEquals(snapshot.updatedAt(), stage.time());
+        assertTrue(versions.version(SyncVersionTracker.Domain.RUNTIME) > version);
+    }
+
+    @Test
+    void publishesChangesToCountsAloneAndOmitsUnknownTotals() {
+        runs.submit(AppConfig.empty(), task, null);
+        assertProgress("处理", 0, 0, "处理");
+        assertProgress("处理", 1, -1, "处理");
+        assertProgress("处理", 1, 3, "处理 · 1 / 3（33%）");
+        assertProgress("处理", 2, 3, "处理 · 2 / 3（67%）");
+        assertProgress("处理", 2, 8, "处理 · 2 / 8（25%）");
+    }
+
+    @Test
+    void replacingAnEarlierRunsStageAndClearingHistoryPreserveTheOtherRun() {
+        var first = runs.submit(AppConfig.empty(), task, null);
+        runs.tick();
+        var second = runs.submit(AppConfig.empty(), task, null);
+        runs.tick();
+        var secondEvents = runs.runs().activity().subList(2, 4);
+        assertTrue(secondEvents.stream().allMatch(event -> event.runId().equals(second.runId())));
+
+        scheduler.current = first.runId();
+        scheduler.progress = new TaskProgress("处理", 3, 3, null);
+        runs.tick();
+        var updated = runs.runs().activity();
+        assertEquals(4, updated.size());
+        assertEquals(secondEvents, updated.subList(1, 3));
+        assertEquals(first.runId(), updated.getLast().runId());
+        assertTrue(updated.getLast().id() > secondEvents.getLast().id());
+
+        scheduler.status = SchedulerTaskStatus.SUCCESS;
+        runs.tick();
+        assertEquals(secondEvents, runs.clearHistory().activity());
+    }
+
+    @Test
+    void pauseAndResumeSeparateProgressSegmentsAndFailureClosesOnlyTheLastOne() {
+        runs.submit(AppConfig.empty(), task, null);
+        runs.tick();
+        var firstStage = runs.runs().activity().getLast();
+        scheduler.status = SchedulerTaskStatus.PAUSED;
+        scheduler.reason = "等待资源";
+        runs.tick();
+        var pause = runs.runs().activity().getLast();
+        assertEquals(Kind.PAUSE, pause.kind());
+        assertEquals(TaskRunState.WAITING, pause.state());
+        assertEquals("等待资源", pause.message());
+
+        scheduler.status = SchedulerTaskStatus.RUNNING;
+        scheduler.reason = null;
+        runs.tick();
+        scheduler.progress = new TaskProgress("继续处理", 3, 3, null);
+        runs.tick();
+        var resumed = runs.runs().activity();
+        assertEquals(List.of(Kind.START, Kind.STAGE, Kind.PAUSE, Kind.RESUME, Kind.STAGE),
+                resumed.stream().map(TaskActivityLog.Entry::kind).toList());
+        assertEquals(firstStage, resumed.get(1));
+        assertEquals(pause, resumed.get(2));
+        assertEquals("继续处理 · 3 / 3（100%）", resumed.getLast().message());
+
+        scheduler.status = SchedulerTaskStatus.FAILED;
+        scheduler.reason = "操作失败";
+        runs.tick();
+        var finished = runs.runs().activity();
+        assertEquals(resumed.subList(0, 4), finished.subList(0, 4));
+        assertEquals(5, finished.size());
+        assertEquals(Kind.RESULT, finished.getLast().kind());
+        assertEquals(TaskRunState.FAILED, finished.getLast().state());
+        assertEquals("操作失败", finished.getLast().message());
     }
 
     @Test
@@ -70,8 +205,8 @@ class TaskRunCoordinatorTest {
 
     @Test
     void mapsResultsAndKeepsFiftyNewestRuns() {
-        for (int i = 0; i < 51; i++) {
-            scheduler.status = i == 50 ? SchedulerTaskStatus.EXPIRED : SchedulerTaskStatus.PARTIAL;
+        for (int i = 0; i < 101; i++) {
+            scheduler.status = i == 100 ? SchedulerTaskStatus.EXPIRED : SchedulerTaskStatus.PARTIAL;
             runs.submit(AppConfig.empty(), task, null);
             runs.tick();
         }
@@ -80,6 +215,8 @@ class TaskRunCoordinatorTest {
         assertEquals(TaskRunState.FAILED, history.getFirst().state());
         assertEquals(TaskRunState.SUCCEEDED, history.getLast().state());
         assertEquals("摘要", history.getLast().message());
+        assertEquals(200, runs.runs().activity().size());
+        assertEquals(3, runs.runs().activity().getFirst().id());
     }
 
     @Test
@@ -113,6 +250,8 @@ class TaskRunCoordinatorTest {
         private int ticks;
         private UUID current;
         private SchedulerTaskStatus status = SchedulerTaskStatus.RUNNING;
+        private TaskProgress progress = new TaskProgress("刷新", 2, 3, null);
+        private String reason;
 
         @Override
         public Instant instant() {
@@ -150,9 +289,15 @@ class TaskRunCoordinatorTest {
             if (current == null) {
                 return new SchedulerState(ticks, Optional.empty(), List.of(), Optional.empty());
             }
+            boolean pending = status == SchedulerTaskStatus.PAUSED
+                    || status == SchedulerTaskStatus.QUEUED;
+            boolean finished = !pending && status != SchedulerTaskStatus.RUNNING;
             var snapshot = new SchedulerTaskSnapshot(current.toString(), status,
-                    com.stowling.modules.scheduler.TaskPriority.NORMAL, Set.of(),
-                    new TaskProgress("刷新", 2, 3, null), "摘要");
+                    com.stowling.modules.scheduler.TaskPriority.NORMAL, Set.of(), progress,
+                    finished && reason == null ? "摘要" : reason);
+            if (pending) {
+                return new SchedulerState(ticks, Optional.empty(), List.of(snapshot), Optional.empty());
+            }
             if (status == SchedulerTaskStatus.RUNNING) {
                 return new SchedulerState(ticks, Optional.of(snapshot), List.of(),
                         Optional.empty());

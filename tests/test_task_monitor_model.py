@@ -155,6 +155,36 @@ def test_activity_reloads_batches_and_meals_without_replaying_live_status() -> N
     }
 
 
+def test_activity_syncs_in_place_live_progress_updates_and_final_result() -> None:
+    result = _run_model("""
+        (() => {
+            const m = window.StowlingTaskMonitorModel;
+            const feed = m.createLogBuffer(200);
+            const scans = {session: "game", scans: []};
+            const start = {id: 1, kind: "START", state: "QUEUED", message: "等待调度",
+                runId: "r1", taskName: "刷新缓存", time: "2026-12-26T09:17:11.000Z"};
+            const s1 = {id: 2, kind: "STAGE", state: "RUNNING", message: "读取容器 · 1 / 3（33%）",
+                runId: "r1", taskName: "刷新缓存", time: "2026-12-26T09:17:11.200Z"};
+            const s2 = {id: 3, kind: "STAGE", state: "RUNNING", message: "读取容器 · 2 / 3（67%）",
+                runId: "r1", taskName: "刷新缓存", time: "2026-12-26T09:17:11.400Z"};
+            const done = {id: 4, kind: "RESULT", state: "SUCCEEDED", message: "刷新完成：刷新3个",
+                runId: "r1", taskName: "刷新缓存", time: "2026-12-26T09:17:11.600Z"};
+            const c1 = feed.syncActivity([start, s1], scans);
+            const r1 = feed.entries().map(m.progressMessage);
+            const c2 = feed.syncActivity([start, s2], scans);
+            const r2 = feed.entries().map(m.progressMessage);
+            const c3 = feed.syncActivity([start, done], scans);
+            const r3 = feed.entries().map(m.progressMessage);
+            return {c1, r1, c2, r2, c3, r3};
+        })()
+    """)
+    assert result == {
+        "c1": True, "r1": ["等待调度", "读取容器 · 1 / 3（33%）"],
+        "c2": True, "r2": ["等待调度", "读取容器 · 2 / 3（67%）"],
+        "c3": True, "r3": ["等待调度", "刷新完成：刷新3个"],
+    }
+
+
 def test_task_progress_stays_cleared_when_older_poll_responses_arrive() -> None:
     tasks = MODEL.with_name("tasks.js").read_text(encoding="utf-8")
     load_start = tasks.index("    async function loadRuns(")
@@ -572,6 +602,15 @@ def test_render_task_progress_tracks_active_or_latest_run_steps() -> None:
             renderTaskProgress();
             const nextArea = snapshot();
 
+            state.runs = [{{runId: "r-single", taskName: "刷新缓存", state: "RUNNING",
+                message: "前往容器", completedSteps: 0, totalSteps: 1}}];
+            renderTaskProgress();
+            const singleContainer = snapshot();
+            state.runs = [{{runId: "r-multi", taskName: "刷新缓存", state: "RUNNING",
+                message: "读取容器", completedSteps: 1, totalSteps: 3}}];
+            renderTaskProgress();
+            const multiContainer = snapshot();
+
             const meters = ["RUNNING", "WAITING", "FAILED", "CANCELLED", "INTERRUPTION_FAILED"]
                 .map(state => progressMeterState({{ state, completedSteps: 3, totalSteps: 8 }}, 8));
             const zero = progressMeterState({{ state: "RUNNING", completedSteps: 0, totalSteps: 8 }}, 8);
@@ -580,28 +619,30 @@ def test_render_task_progress_tracks_active_or_latest_run_steps() -> None:
                 completedSteps: 1, totalSteps: 4 }}, 8);
             const active = progressMeterState({{ state: "WAITING", message: "正在批量取出", totalSteps: 1 }}, 8);
             return {{ idle, runningOverWaiting, queuedOverHistory, latestCompleted, cleared, meters,
-                zero, failed, paused, active, refresh, nextArea }};
+                zero, failed, paused, active, refresh, nextArea, singleContainer, multiContainer }};
         }})()
         """
     )
     assert result == {
         "idle": {"label": "暂无运行任务", "value": "空闲", "state": "idle", "filled": 0, "detail": ""},
-        "runningOverWaiting": {"label": "自动进食", "value": "运行中", "state": "flowing", "filled": 0, "detail": "正在进食"},
+        "runningOverWaiting": {"label": "自动进食", "value": "运行中 · 0 / 1（0%）", "state": "flowing", "filled": 0, "detail": "正在进食"},
         "queuedOverHistory": {"label": "刷新缓存", "value": "排队中", "state": "queued", "filled": 0, "detail": ""},
         "latestCompleted": {"label": "自动进食", "value": "已完成", "state": "succeeded", "filled": 8, "detail": "已进食"},
         "cleared": {"label": "暂无运行任务", "value": "空闲", "state": "idle", "filled": 0, "detail": ""},
-        "refresh": {"label": "刷新石材区", "value": "100/300", "state": "running", "filled": 2, "detail": ""},
-        "nextArea": {"label": "刷新B区", "value": "0/1", "state": "running", "filled": 0, "detail": ""},
+        "refresh": {"label": "刷新石材区", "value": "100 / 300（33%）", "state": "running", "filled": 2, "detail": ""},
+        "nextArea": {"label": "刷新B区", "value": "0 / 1（0%）", "state": "flowing", "filled": 0, "detail": ""},
+        "singleContainer": {"label": "刷新缓存", "value": "运行中 · 0 / 1（0%）", "state": "flowing", "filled": 0, "detail": "前往容器"},
+        "multiContainer": {"label": "刷新缓存", "value": "运行中 · 1 / 3（33%）", "state": "running", "filled": 2, "detail": "读取容器"},
         "meters": [
-            {"tone": "running", "filled": 3, "label": "运行中 · 3 / 8"},
-            {"tone": "warning", "filled": 3, "label": "等待中 · 3 / 8"},
-            {"tone": "failed", "filled": 3, "label": "失败 · 3 / 8"},
-            {"tone": "cancelled", "filled": 3, "label": "已取消 · 3 / 8"},
-            {"tone": "failed", "filled": 3, "label": "收尾失败 · 3 / 8"},
+            {"tone": "running", "filled": 3, "label": "运行中 · 3 / 8（38%）"},
+            {"tone": "warning", "filled": 3, "label": "等待中 · 3 / 8（38%）"},
+            {"tone": "failed", "filled": 3, "label": "失败 · 3 / 8（38%）"},
+            {"tone": "cancelled", "filled": 3, "label": "已取消 · 3 / 8（38%）"},
+            {"tone": "failed", "filled": 3, "label": "收尾失败 · 3 / 8（38%）"},
         ],
-        "zero": {"tone": "running", "filled": 0, "label": "运行中 · 0 / 8"},
+        "zero": {"tone": "flowing", "filled": 0, "label": "运行中 · 0 / 8（0%）"},
         "failed": {"tone": "failed", "filled": 0, "label": "失败"},
-        "paused": {"tone": "warning", "filled": 2, "label": "已暂停 · 1 / 4"},
+        "paused": {"tone": "warning", "filled": 2, "label": "已暂停 · 1 / 4（25%）"},
         "active": {"tone": "flowing", "filled": 0, "label": "等待中"},
     }
 

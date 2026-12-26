@@ -402,7 +402,7 @@
      */
     function normalizeLimit(value) {
         const number = Math.floor(Number(value));
-        return Number.isFinite(number) && number >= 0 ? number : 300;
+        return Number.isFinite(number) && number >= 0 ? number : 200;
     }
 
     /**
@@ -594,7 +594,7 @@
      * @param {number} [limit]
      * @returns {object}
      */
-    function createLogBuffer(limit = 300) {
+    function createLogBuffer(limit = 200) {
         const maximum = normalizeLimit(limit);
         const baseline = new Map();
         const records = [];

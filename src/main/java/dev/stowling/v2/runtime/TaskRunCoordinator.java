@@ -9,6 +9,7 @@ import dev.stowling.v2.model.TaskDefinition;
 import dev.stowling.v2.model.TaskPriority;
 import dev.stowling.v2.model.TaskSchedule;
 import dev.stowling.v2.model.TaskTriggerDefinition;
+import dev.stowling.v2.runtime.TaskActivityLog.Kind;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalTime;
@@ -113,7 +114,8 @@ public final class TaskRunCoordinator {
         var run = new TaskRunSnapshot(UUID.randomUUID(), task.id(), task.name(), priority,
                 task.repeatWhenIdle(), TaskRunState.QUEUED, 0, 0, "等待调度", time, time);
         active.put(run.runId(), run);
-        log(run, TaskActivityLog.Kind.START);
+        log(run, Kind.START, run.message());
+        changed();
         return run;
     }
 
@@ -229,20 +231,55 @@ public final class TaskRunCoordinator {
             if (history.size() > 50) {
                 history.removeLast();
             }
-            log(run, TaskActivityLog.Kind.RESULT);
+            removeCurrentStage(run.runId());
+            log(run, Kind.RESULT, message);
         } else {
             active.put(run.runId(), run);
-            log(run, TaskActivityLog.Kind.STAGE);
+            if (state == TaskRunState.RUNNING) {
+                if (old.state() == TaskRunState.WAITING) {
+                    log(run, Kind.RESUME, "恢复运行");
+                }
+                removeCurrentStage(run.runId());
+                log(run, Kind.STAGE, progressMessage(run));
+            } else if (state != old.state()) {
+                Kind kind = state == TaskRunState.WAITING || state == TaskRunState.QUEUED
+                        ? Kind.PAUSE : Kind.WARNING;
+                log(run, kind, message);
+            }
+        }
+        changed();
+    }
+
+    private static String progressMessage(TaskRunSnapshot run) {
+        int total = run.totalSteps();
+        if (total <= 0) {
+            return run.message();
+        }
+        int done = Math.clamp(run.completedSteps(), 0, total);
+        int percent = (int) Math.round(done * 100.0 / total);
+        return run.message() + " · " + done + " / " + total + "（" + percent + "%）";
+    }
+
+    private void removeCurrentStage(UUID runId) {
+        // Only the latest event for this run can be a replaceable progress entry.
+        var events = activity.descendingIterator();
+        while (events.hasNext()) {
+            var event = events.next();
+            if (event.runId().equals(runId)) {
+                if (event.kind() == Kind.STAGE) {
+                    events.remove();
+                }
+                return;
+            }
         }
     }
 
-    private void log(TaskRunSnapshot run, TaskActivityLog.Kind kind) {
+    private void log(TaskRunSnapshot run, Kind kind, String message) {
         activity.addLast(new TaskActivityLog.Entry(++sequence, run.runId(), run.taskName(),
-                run.updatedAt(), kind, run.state(), run.message(), null));
+                run.updatedAt(), kind, run.state(), message, null));
         if (activity.size() > 200) {
             activity.removeFirst();
         }
-        changed();
     }
 
     private void changed() {

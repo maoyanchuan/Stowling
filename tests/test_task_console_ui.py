@@ -156,7 +156,7 @@ def test_log_icons_download_one_current_run_file_and_clear_the_buffer() -> None:
     export = between(javascript, "async function exportMonitorLogs(", "function downloadLog")
     clear = between(javascript, "async function clearMonitorLogs()", "async function exportMonitorLogs")
     render = between(javascript, "function renderMonitorLogs()", "async function clearMonitorLogs")
-    assert "Monitor.createLogBuffer(300)" in javascript
+    assert "Monitor.createLogBuffer(200)" in javascript
     assert "taskLogs.ingest(state.runs, state.queue)" in javascript
     assert "ingestDiagnostics" not in javascript
     assert "/v1/task-diagnostics/since/" not in javascript

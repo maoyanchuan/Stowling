@@ -2851,7 +2851,7 @@
         )];
         if (!contexts.every(ctx => validateCategoryOptions(ctx, silent))) return null;
         if (scanEditor && !scanEditor.canSave()) {
-            if (!silent) setStatus("请先在「单片与选区」确认当前单片并应用。", "error");
+            if (!silent) setStatus("请先在「单片画布」确认当前单片并应用。", "error");
             return null;
         }
         if (standingEditor && !standingEditor.valid()) {
@@ -3937,7 +3937,7 @@
             const request = scanEditor?.buildSupportQueryRequest?.();
             if (!request) {
                 if (userTriggered) {
-                    setStatus("请先在「单片与选区」完成总选区扫描后再核对支撑位置。", "");
+                    setStatus("请先在「单片画布」完成总选区扫描后再核对支撑位置。", "");
                 }
                 return;
             }
@@ -4232,7 +4232,7 @@
                 });
                 draftTouched = true;
                 resetPickerState();
-                feedbackMessage = `已设置「${item.name}」→ ${chosenLabel}（${formatPos(chosen.position)}）。请前往「单片与选区」确认单片并应用。`;
+                feedbackMessage = `已设置「${item.name}」→ ${chosenLabel}（${formatPos(chosen.position)}）。请前往「单片画布」确认单片并应用。`;
                 dirty = true;
                 rebuildRealState();
                 scanEditor?.markChanged?.();
@@ -4624,7 +4624,7 @@
                 empty.className = "support-empty-state";
                 empty.textContent = current.items.length
                     ? "没有匹配的支撑方块，可清除搜索词或手动添加。"
-                    : "尚未检测到支撑方块；在「单片与选区」完成扫描后会自动列出，也可点右上角「＋ 添加种类」手动补充。";
+                    : "尚未检测到支撑方块；在「单片画布」完成扫描后会自动列出，也可点右上角「＋ 添加种类」手动补充。";
                 listHost.append(empty);
                 return;
             }
@@ -4696,7 +4696,7 @@
                         metaLine.append(document.createTextNode(" · 正在核对现场候选…"));
                     }
                 } else if (current.areaStale) {
-                    metaLine.textContent = "总选区已变化，请前往「单片与选区」重新扫描后选择位置";
+                    metaLine.textContent = "总选区已变化，请前往「单片画布」重新扫描后选择位置";
                 } else if (!current.available) {
                     metaLine.textContent = item.ignoreAsSupport
                         ? "当前作为支撑忽略（实际列选位暂不可用）" : "未启用忽略";

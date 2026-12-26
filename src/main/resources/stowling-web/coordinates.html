@@ -171,17 +171,24 @@
                                             ＋ 添加位置
                                         </button>
                                         <div id="add-coordinate-menu" class="coord-popover coord-add-menu" role="menu" hidden>
+                                            <div class="coord-add-menu-head">
+                                                <span>选择要新建的位置类型</span>
+                                                <small>Esc 关闭</small>
+                                            </div>
                                             <button type="button" class="coord-popover-item" role="menuitem" data-add-kind="point">
                                                 <span class="coord-dot" data-type="point" aria-hidden="true"></span>
                                                 <span><strong>坐标点</strong><small>单个三维位置与到达半径</small></span>
+                                                <span class="coord-add-item-arrow" aria-hidden="true">→</span>
                                             </button>
                                             <button type="button" class="coord-popover-item" role="menuitem" data-add-kind="region">
                                                 <span class="coord-dot" data-type="region" aria-hidden="true"></span>
                                                 <span><strong>区域</strong><small>普通功能区或储存区</small></span>
+                                                <span class="coord-add-item-arrow" aria-hidden="true">→</span>
                                             </button>
                                             <button type="button" class="coord-popover-item" role="menuitem" data-add-kind="category-zone">
                                                 <span class="coord-dot" data-type="zone" aria-hidden="true"></span>
                                                 <span><strong>分类区</strong><small>扫描布局并配置储存</small></span>
+                                                <span class="coord-add-item-arrow" aria-hidden="true">→</span>
                                             </button>
                                         </div>
                                     </div>
@@ -190,17 +197,19 @@
 
                             <div id="library-drawer-body" class="coord-library-body">
                                 <div class="coord-balance-bar">
-                                    <div class="coord-folder-tabs-wrap">
-                                        <div id="coordinate-folder-tabs" class="coord-folder-tabs" role="tablist" aria-label="按文件夹查看"></div>
-                                        <form id="folder-form" class="coord-inline-folder-form" hidden>
-                                            <input id="folder-name" maxlength="40" placeholder="文件夹名称" aria-label="新建文件夹名称" required>
-                                            <button class="coord-btn coord-btn-primary coord-btn-sm" type="submit">建</button>
-                                            <button id="cancel-folder" class="coord-btn coord-btn-ghost coord-btn-sm" type="button" aria-label="取消新建">×</button>
-                                        </form>
-                                        <button id="add-folder" class="coord-folder-tab coord-folder-add-btn" type="button" title="新建文件夹" aria-label="新建文件夹">＋</button>
-                                    </div>
+                                    <div class="coord-balance-left">
+                                        <div class="coord-folder-tabs-wrap">
+                                            <div id="coordinate-folder-tabs" class="coord-folder-tabs" role="tablist" aria-label="按文件夹查看"></div>
+                                            <form id="folder-form" class="coord-inline-folder-form" hidden>
+                                                <input id="folder-name" maxlength="40" placeholder="文件夹名称" aria-label="新建文件夹名称" required>
+                                                <button class="coord-btn coord-btn-primary coord-btn-sm" type="submit">建</button>
+                                                <button id="cancel-folder" class="coord-btn coord-btn-ghost coord-btn-sm" type="button" aria-label="取消新建">×</button>
+                                            </form>
+                                            <button id="add-folder" class="coord-folder-tab coord-folder-add-btn" type="button" title="新建文件夹" aria-label="新建文件夹">＋</button>
+                                        </div>
 
-                                    <div class="coord-kind-actions">
+                                        <span class="coord-balance-divider" aria-hidden="true"></span>
+
                                         <div id="coordinate-kind-filter" class="coord-kind-toggles" role="group" aria-label="按类型快筛">
                                             <button type="button" class="coord-kind-toggle" data-filter-kind="category-zone" aria-pressed="false" title="点击只看分类区，再点恢复全部">
                                                 <span class="coord-dot" data-type="zone" aria-hidden="true"></span>
@@ -215,6 +224,9 @@
                                                 <span>坐标点</span>
                                             </button>
                                         </div>
+                                    </div>
+
+                                    <div class="coord-kind-actions">
                                         <button id="library-organize-toggle" class="coord-btn coord-btn-sm" type="button" aria-pressed="false">整理</button>
                                     </div>
                                 </div>
@@ -438,31 +450,32 @@
                                         </div>
                                     </div>
 
-                                    <!-- ==================== 3. 分类区（样式 D + 3 纯粹分段） ==================== -->
+                                    <!-- ==================== 3. 分类区（方案 A：一栏摘要 + 三清分段 + 画布内合一） ==================== -->
                                     <div id="category-zone-fields" class="coord-kind-section" hidden>
-                                        <!-- 顶部三块大数字仪表卡 -->
-                                        <div id="overview-stats-grid" class="coord-zone-metrics">
-                                            <div class="coord-big-metric" id="overview-card-valid">
-                                                <span class="coord-metric-label" id="overview-valid-label">有效切片</span>
-                                                <div class="coord-big-value mono-num" id="overview-valid-value">尚未核对</div>
-                                                <small class="coord-metric-meta" id="overview-valid-meta">按片统计</small>
-                                            </div>
-                                            <div class="coord-big-metric" id="overview-card-abnormal">
-                                                <div class="coord-metric-top">
-                                                    <span class="coord-metric-label" id="overview-abnormal-label">异常状态</span>
+                                        <!-- 顶部紧凑一栏状态摘要带 -->
+                                        <div id="overview-stats-grid" class="coord-zone-summary-strip">
+                                            <div class="coord-zone-summary-metrics">
+                                                <div class="coord-summary-item" id="overview-card-valid">
+                                                    <span class="coord-summary-label" id="overview-valid-label">有效切片</span>
+                                                    <strong class="coord-summary-value mono-num" id="overview-valid-value">尚未核对</strong>
+                                                    <small class="coord-summary-meta" id="overview-valid-meta">按片统计</small>
+                                                </div>
+                                                <span class="coord-summary-sep" aria-hidden="true"></span>
+                                                <div class="coord-summary-item" id="overview-card-abnormal">
+                                                    <span class="coord-summary-label" id="overview-abnormal-label">状态</span>
+                                                    <strong class="coord-summary-value coord-summary-status-pill mono-num" id="overview-abnormal-value">—</strong>
                                                     <button id="overview-view-issues" class="coord-inline-link" type="button" hidden>查看明细</button>
+                                                    <small class="coord-summary-meta sr-only" id="overview-abnormal-meta">核对后显示</small>
                                                 </div>
-                                                <div class="coord-big-value mono-num" id="overview-abnormal-value">—</div>
-                                                <small class="coord-metric-meta" id="overview-abnormal-meta">核对后显示</small>
-                                            </div>
-                                            <div class="coord-big-metric" id="overview-card-storage">
-                                                <div class="coord-metric-top">
-                                                    <span class="coord-metric-label">当前储存方式</span>
-                                                    <small class="coord-metric-meta" id="overview-storage-meta">直接存放散货</small>
+                                                <span class="coord-summary-sep" aria-hidden="true"></span>
+                                                <div class="coord-summary-item" id="overview-card-storage">
+                                                    <span class="coord-summary-label">储存</span>
+                                                    <strong class="coord-summary-value" id="overview-storage-value">散货储存</strong>
+                                                    <small class="coord-summary-meta" id="overview-storage-meta">直接存放散货</small>
+                                                    <small class="coord-summary-meta" id="overview-skipped-meta"></small>
                                                 </div>
-                                                <div class="coord-big-value coord-big-value--text" id="overview-storage-value">散货储存</div>
-                                                <small class="coord-metric-meta" id="overview-skipped-meta"></small>
                                             </div>
+                                            <span id="overview-canvas-flags" class="coord-summary-flags" hidden></span>
                                         </div>
 
                                         <!-- 异常明细展开条（有异常且点击查看明细时展开） -->
@@ -476,25 +489,25 @@
 
                                         <div id="overview-live-banner" class="coord-live-banner" role="status" aria-live="polite" hidden></div>
 
-                                        <!-- 3 个纯粹分段标签：储存设置 | 识别规则 | 单片与选区 -->
+                                        <!-- 3 个纯粹分段标签：储存策略 | 单片画布 | 识别与例外 -->
                                         <div class="coord-zone-tabbar">
                                             <div id="category-workspace-tabs" class="coord-seg" role="tablist" aria-label="分类区设置分段">
                                                 <button type="button" role="tab" id="zone-tab-storage"
                                                         data-zone-tab="storage" aria-selected="true" aria-controls="zone-panel-storage">
-                                                    <span>储存设置</span>
-                                                </button>
-                                                <button type="button" role="tab" id="zone-tab-rules"
-                                                        data-zone-tab="rules" aria-selected="false" aria-controls="zone-panel-rules">
-                                                    <span>识别规则</span>
-                                                    <span id="zone-tab-rules-badge" class="coord-tab-pill" hidden></span>
+                                                    <span>储存策略</span>
                                                 </button>
                                                 <button type="button" role="tab" id="zone-tab-slice"
                                                         data-zone-tab="slice" aria-selected="false" aria-controls="zone-panel-slice">
-                                                    <span>单片与选区</span>
+                                                    <span>单片画布</span>
                                                     <span id="zone-tab-slice-badge" class="coord-tab-pill" hidden></span>
                                                 </button>
+                                                <button type="button" role="tab" id="zone-tab-rules"
+                                                        data-zone-tab="rules" aria-selected="false" aria-controls="zone-panel-rules">
+                                                    <span>识别与例外</span>
+                                                    <span id="zone-tab-rules-badge" class="coord-tab-pill" hidden></span>
+                                                </button>
                                             </div>
-                                            <span id="zone-tab-hint" class="coord-tab-hint">修改设置已自动保存，无需重新扫描</span>
+                                            <span id="zone-tab-hint" class="coord-tab-hint">修改储存与识别规则会自动保存，无需重新扫描</span>
                                         </div>
 
                                         <!-- ===== 分段 1：储存设置 ===== -->
@@ -524,42 +537,43 @@
                                             <div id="category-scan-storage" class="coord-storage-params"></div>
                                         </section>
 
-                                        <!-- ===== 分段 2：识别规则 ===== -->
+                                        <!-- ===== 分段 2：识别与例外 ===== -->
                                         <section id="zone-panel-rules" class="zone-tab-panel" role="tabpanel"
                                                  aria-labelledby="zone-tab-rules" data-zone-panel="rules" hidden>
-                                            <!-- 展示物更新时机（第一条） -->
-                                            <div id="category-scan-marker-refresh-row" class="coord-subtle-card coord-refresh-timing-row" hidden>
-                                                <div>
-                                                    <strong class="coord-row-title">展示物更新时机</strong>
-                                                    <p class="coord-row-sub">默认手动点击顶部「更新展示物」；也可设为每次分类任务开始前自动按当前母版重读</p>
-                                                </div>
-                                                <div class="category-select-wrap coord-refresh-seg-wrap" data-category-select="markerRefreshMode">
-                                                    <select id="category-scan-marker-refresh-mode" hidden aria-hidden="true" tabindex="-1">
-                                                        <option value="manual">手动更新</option>
-                                                        <option value="before-task">每次任务前自动更新</option>
-                                                    </select>
-                                                    <div class="coord-seg" role="radiogroup" aria-label="展示物更新时机">
-                                                        <button type="button" role="radio" class="category-select-option" data-category-value="manual" aria-selected="true" aria-checked="true">手动更新</button>
-                                                        <button type="button" role="radio" class="category-select-option" data-category-value="before-task" aria-selected="false" aria-checked="false">任务前自动</button>
-                                                    </div>
-                                                    <button id="category-scan-marker-refresh-trigger" type="button" class="category-select-trigger" hidden><span class="category-select-current">手动更新</span></button>
-                                                    <div id="category-scan-marker-refresh-menu" class="category-select-menu" hidden></div>
-                                                </div>
-                                            </div>
-
-                                            <!-- 识别方式（默认自动，支持手动指定展示方块 / 容器内物品识别） -->
-                                            <div id="classification-manual-mode-card" class="coord-subtle-card">
-                                                <div class="coord-section-head coord-recognition-head">
-                                                    <div>
-                                                        <div class="coord-scan-option-head">
-                                                            <strong class="coord-row-title">识别方式</strong>
-                                                            <span id="recognition-mode-resolved-pill" class="coord-size-pill" hidden></span>
+                                            <!-- 顶部并排：识别方式 + 展示物更新时机 -->
+                                            <div class="coord-rules-top-grid">
+                                                <div id="classification-manual-mode-card" class="coord-subtle-card">
+                                                    <div class="coord-section-head coord-recognition-head">
+                                                        <div>
+                                                            <div class="coord-scan-option-head">
+                                                                <strong class="coord-row-title">识别方式</strong>
+                                                                <span id="recognition-mode-resolved-pill" class="coord-size-pill" hidden></span>
+                                                            </div>
+                                                            <small>默认自动识别；也可指定展示方块、容器内物品或不可堆叠分类。</small>
                                                         </div>
-                                                        <small>默认自动识别；也可手动指定按「展示方块」或「容器内物品识别」。</small>
+                                                        <button id="recognition-mode-rescan" class="coord-btn coord-btn-sm" type="button" hidden>按此方式重新扫描</button>
                                                     </div>
-                                                    <button id="recognition-mode-rescan" class="coord-btn coord-btn-sm" type="button" hidden>按此方式重新扫描</button>
+                                                    <div id="classification-manual-mode-host"></div>
                                                 </div>
-                                                <div id="classification-manual-mode-host"></div>
+
+                                                <div id="category-scan-marker-refresh-row" class="coord-subtle-card coord-refresh-timing-card" hidden>
+                                                    <div>
+                                                        <strong class="coord-row-title">展示物更新时机</strong>
+                                                        <p class="coord-row-sub">默认点击顶部「更新展示物」手动刷新；也可设为每次分类任务开始前自动重读。</p>
+                                                    </div>
+                                                    <div class="category-select-wrap coord-refresh-seg-wrap" data-category-select="markerRefreshMode">
+                                                        <select id="category-scan-marker-refresh-mode" hidden aria-hidden="true" tabindex="-1">
+                                                            <option value="manual">手动更新</option>
+                                                            <option value="before-task">每次任务前自动更新</option>
+                                                        </select>
+                                                        <div class="coord-seg" role="radiogroup" aria-label="展示物更新时机">
+                                                            <button type="button" role="radio" class="category-select-option" data-category-value="manual" aria-selected="true" aria-checked="true">手动更新</button>
+                                                            <button type="button" role="radio" class="category-select-option" data-category-value="before-task" aria-selected="false" aria-checked="false">任务前自动</button>
+                                                        </div>
+                                                        <button id="category-scan-marker-refresh-trigger" type="button" class="category-select-trigger" hidden><span class="category-select-current">手动更新</span></button>
+                                                        <div id="category-scan-marker-refresh-menu" class="category-select-menu" hidden></div>
+                                                    </div>
+                                                </div>
                                             </div>
 
                                             <!-- 支撑方块（已彻底移除演示样例） -->
@@ -621,34 +635,35 @@
                                                 <div id="support-blocks-list" class="support-blocks-list" aria-live="polite"></div>
                                             </div>
 
-                                            <!-- 按坐标排除 + 额外接收物品 并排 -->
-                                            <div class="coord-rules-two-col">
-                                                <div id="classification-positions-card" class="coord-subtle-card">
-                                                    <div id="classification-positions-host"></div>
-                                                </div>
-                                                <div id="classification-bindings-card" class="coord-subtle-card">
-                                                    <div id="classification-bindings-host"></div>
-                                                </div>
-                                            </div>
-
-                                            <!-- 折叠：重复方块自动排除与组内例外 -->
+                                            <!-- 折叠：例外与微调规则（整合按坐标排除、额外接收、重复方块与组内例外） -->
                                             <div id="classification-advanced-card" class="coord-subtle-card coord-collapsible-card">
                                                 <button id="classification-advanced-toggle" type="button"
                                                         class="coord-collapsible-trigger" aria-expanded="false"
                                                         aria-controls="classification-advanced-panel">
                                                     <span>
-                                                        <strong class="coord-row-title">重复方块判定与高级规则</strong>
-                                                        <small id="classification-advanced-summary" class="coord-row-sub">按需展开重复方块判定、旧版方块编号与组内例外</small>
+                                                        <span class="coord-scan-option-head">
+                                                            <strong class="coord-row-title">例外与微调规则</strong>
+                                                            <span id="classification-advanced-pill" class="coord-size-pill">未启用</span>
+                                                        </span>
+                                                        <small id="classification-advanced-summary" class="coord-row-sub">按坐标排除干扰、单箱额外接收多种物品、重复方块自动排除与组内例外</small>
                                                     </span>
                                                     <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m6 9 6 6 6-6"/></svg>
                                                 </button>
                                                 <div id="classification-advanced-panel" class="coord-collapsible-body" hidden>
-                                                    <div id="classification-repeats-host"></div>
-                                                    <div id="classification-legacy-support-host" class="classification-subblock"></div>
+                                                    <div class="coord-rules-two-col">
+                                                        <div id="classification-positions-card" class="coord-subtle-subcard">
+                                                            <div id="classification-positions-host"></div>
+                                                        </div>
+                                                        <div id="classification-bindings-card" class="coord-subtle-subcard">
+                                                            <div id="classification-bindings-host"></div>
+                                                        </div>
+                                                    </div>
+                                                    <div id="classification-repeats-host" class="coord-subtle-subcard"></div>
+                                                    <div id="classification-legacy-support-host" class="classification-subblock" hidden></div>
                                                     <div id="classification-group-exceptions" class="classification-subblock" hidden>
                                                         <div class="classification-exceptions-head">
                                                             <strong>组内独立规则</strong>
-                                                            <button id="classification-open-layout-groups" class="coord-btn coord-btn-ghost coord-btn-sm" type="button">在单片与选区查看 →</button>
+                                                            <button id="classification-open-layout-groups" class="coord-btn coord-btn-ghost coord-btn-sm" type="button">在单片画布查看 →</button>
                                                         </div>
                                                         <ul id="classification-exceptions-list" class="classification-exceptions-list"></ul>
                                                     </div>
@@ -723,53 +738,24 @@
                                                 </div>
                                             </div>
 
-                                            <!-- 扫描前选项条：按手长自动选站位 & 指定放盒坐标（均默认关闭） -->
-                                            <div id="category-scan-options-bar" class="coord-subtle-card coord-scan-options-bar" hidden>
-                                                <div class="coord-scan-option-item">
-                                                    <div class="coord-switch-copy">
-                                                        <label class="coord-switch" for="category-scan-auto-standing">
-                                                            <input id="category-scan-auto-standing" type="checkbox" role="switch"
-                                                                   aria-label="根据手长自动选择指定站位">
-                                                        </label>
-                                                        <div>
-                                                            <div class="coord-scan-option-head">
-                                                                <strong class="coord-row-title">按手长自动选站位</strong>
-                                                                <span id="category-scan-reach-pill" class="coord-size-pill mono-num" hidden></span>
-                                                            </div>
-                                                            <p class="coord-row-sub">默认关闭；开启后扫描时按游戏内真实手长自动计算并合并站位</p>
-                                                        </div>
-                                                    </div>
-                                                </div>
-                                                <div class="coord-scan-option-item">
-                                                    <div class="coord-switch-copy">
-                                                        <label class="coord-switch" for="category-scan-box-placement">
-                                                            <input id="category-scan-box-placement" type="checkbox" role="switch"
-                                                                   aria-label="指定放盒坐标">
-                                                        </label>
-                                                        <div>
-                                                            <div class="coord-scan-option-head">
-                                                                <strong class="coord-row-title">指定放盒坐标</strong>
-                                                                <span id="category-scan-box-pill" class="coord-size-pill mono-num" hidden></span>
-                                                            </div>
-                                                            <p class="coord-row-sub">默认关闭；开启后自动推荐一个安全放盒点并随单片平移，可在画布中查看和修改</p>
-                                                        </div>
-                                                    </div>
-                                                </div>
-                                                <p id="category-scan-box-warning" class="coord-scan-box-warning" role="status" aria-live="polite" hidden></p>
-                                            </div>
-
-                                            <!-- 扫描母版画布工作台（柔和极简工具风 · 对齐定稿） -->
+                                            <!-- 扫描母版画布工作台（方案 A：站位与放盒开关已完全收口在画布第 3、4 步内） -->
                                             <section id="category-scan-panel" class="category-scan-panel" hidden>
                                                 <div id="category-scan-canvas-stage" class="category-scan-canvas-stage">
                                                     <figure id="category-scan-map" class="classic-slice" hidden>
-                                                        <!-- 单行画布顶栏：左模式分段 + 右全屏/确认操作 -->
+                                                        <!-- 单行画布顶栏：左 4 步分段 + 右全屏/确认操作 -->
                                                         <div class="classic-topbar">
                                                             <div class="classic-topbar-left">
                                                                 <div class="slice-modes" role="group" aria-label="画布编辑模式">
-                                                                    <button type="button" data-canvas-mode="blocks" aria-pressed="true">1. 摆放方块</button>
-                                                                    <button type="button" data-canvas-mode="areas" aria-pressed="false">2. 绑定区域</button>
-                                                                    <button type="button" data-canvas-mode="stations" aria-pressed="false">3. 站位安排</button>
-                                                                    <button type="button" data-canvas-mode="box" aria-pressed="false">4. 放盒坐标</button>
+                                                                    <button type="button" data-canvas-mode="blocks" aria-pressed="true">1. 方块</button>
+                                                                    <button type="button" data-canvas-mode="areas" aria-pressed="false">2. 绑定区</button>
+                                                                    <button type="button" data-canvas-mode="stations" aria-pressed="false">
+                                                                        <span>3. 站位</span>
+                                                                        <span id="canvas-mode-station-pill" class="canvas-mode-pill" hidden>自动</span>
+                                                                    </button>
+                                                                    <button type="button" data-canvas-mode="box" aria-pressed="false">
+                                                                        <span>4. 放盒</span>
+                                                                        <span id="canvas-mode-box-pill" class="canvas-mode-pill" hidden>已开</span>
+                                                                    </button>
                                                                 </div>
                                                             </div>
                                                             <div class="actions category-scan-actions" hidden>

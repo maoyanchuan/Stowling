@@ -414,7 +414,47 @@
     min-width: 152px;
 }
 :root body[data-coordinate-editor] .coord-add-menu {
-    min-width: 214px;
+    min-width: 268px;
+    padding: 8px;
+    border: 1.5px solid var(--accent);
+    border-radius: 13px;
+    box-shadow: 0 14px 34px rgba(24, 38, 32, 0.2), 0 2px 6px rgba(24, 38, 32, 0.08);
+    gap: 5px;
+}
+:root body[data-coordinate-editor] .coord-add-menu-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 4px 8px 7px;
+    margin-bottom: 2px;
+    border-bottom: 1px solid var(--line);
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--muted);
+}
+:root body[data-coordinate-editor] .coord-add-menu-head small {
+    font-size: 11px;
+    font-weight: 400;
+    opacity: 0.78;
+}
+:root body[data-coordinate-editor] .coord-add-menu .coord-popover-item {
+    padding: 9px 10px;
+    border-radius: 9px;
+    border: 1px solid transparent;
+    background: var(--theme-subtle);
+}
+:root body[data-coordinate-editor] .coord-add-menu .coord-popover-item:hover {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+}
+:root body[data-coordinate-editor] .coord-add-item-arrow {
+    margin-left: auto;
+    color: var(--muted);
+    font-size: 13px;
+}
+:root body[data-coordinate-editor] .coord-add-menu .coord-popover-item:hover .coord-add-item-arrow {
+    color: var(--accent);
 }
 :root body[data-coordinate-editor] .coord-popover-item {
     width: 100%;
@@ -554,13 +594,25 @@
     font-size: 12.5px;
 }
 
+:root body[data-coordinate-editor] .coord-balance-left {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 8px;
+    min-width: 0;
+}
+:root body[data-coordinate-editor] .coord-balance-divider {
+    width: 1px;
+    height: 18px;
+    background: var(--line);
+    margin: 0 2px;
+    flex: none;
+}
 :root body[data-coordinate-editor] .coord-kind-actions {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: 6px;
-    padding-left: 10px;
-    border-left: 1px solid var(--line);
 }
 :root body[data-coordinate-editor] .coord-kind-toggles {
     display: inline-flex;
@@ -1116,7 +1168,75 @@
     color: var(--muted);
 }
 
-/* ===== 分类区：三块大数字仪表卡 + 3 纯粹分段 ===== */
+/* ===== 分类区：方案 A 一栏紧凑摘要带 + 3 清分段 ===== */
+:root body[data-coordinate-editor] .coord-zone-summary-strip {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 14px;
+    padding: 10px 14px;
+    border-radius: 11px;
+    border: 1px solid var(--line);
+    background: var(--theme-subtle);
+    font-size: 12.5px;
+}
+:root body[data-coordinate-editor] .coord-zone-summary-metrics {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
+}
+:root body[data-coordinate-editor] .coord-summary-item {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    color: var(--muted);
+}
+:root body[data-coordinate-editor] .coord-summary-label {
+    font-size: 12px;
+    color: var(--muted);
+}
+:root body[data-coordinate-editor] .coord-summary-value {
+    font-size: 13px;
+    font-weight: 650;
+    color: var(--text);
+}
+:root body[data-coordinate-editor] .coord-summary-meta {
+    font-size: 11.5px;
+    color: var(--muted);
+}
+:root body[data-coordinate-editor] .coord-summary-sep {
+    width: 1px;
+    height: 14px;
+    background: var(--line);
+    flex: none;
+}
+:root body[data-coordinate-editor] .coord-summary-status-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 8px;
+    border-radius: 999px;
+    font-size: 12px;
+    background: var(--panel-solid);
+    border: 1px solid var(--line);
+}
+:root body[data-coordinate-editor] #overview-card-abnormal[data-tone="good"] .coord-summary-status-pill {
+    background: var(--coord-ok-bg);
+    border-color: transparent;
+    color: var(--coord-ok-text);
+}
+:root body[data-coordinate-editor] #overview-card-abnormal[data-tone="warning"] .coord-summary-status-pill {
+    background: var(--coord-warn-bg);
+    border-color: var(--coord-warn-border);
+    color: var(--coord-warn-text);
+}
+:root body[data-coordinate-editor] .coord-summary-flags {
+    font-size: 11.5px;
+    color: var(--muted);
+    white-space: nowrap;
+}
 :root body[data-coordinate-editor] .coord-zone-metrics {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -1124,6 +1244,7 @@
 }
 @media (max-width: 700px) {
     :root body[data-coordinate-editor] .coord-zone-metrics { grid-template-columns: 1fr; }
+    :root body[data-coordinate-editor] .coord-summary-sep { display: none; }
 }
 :root body[data-coordinate-editor] .coord-inline-link {
     padding: 0;
@@ -1623,7 +1744,47 @@
     font-size: 11.5px;
 }
 
-/* ===== 分段 2：识别规则 ===== */
+/* ===== 分段 2：识别与例外 ===== */
+:root body[data-coordinate-editor] .coord-rules-top-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+    align-items: stretch;
+}
+:root body[data-coordinate-editor] .coord-rules-top-grid:has(> [hidden]) {
+    grid-template-columns: 1fr;
+}
+@media (max-width: 780px) {
+    :root body[data-coordinate-editor] .coord-rules-top-grid { grid-template-columns: 1fr; }
+}
+:root body[data-coordinate-editor] .coord-rules-top-grid #classification-manual-mode-host > .category-option-row > .category-option-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+}
+:root body[data-coordinate-editor] .coord-rules-top-grid #classification-manual-mode-host > .category-option-row > .category-select-wrap {
+    width: 100%;
+}
+:root body[data-coordinate-editor] .coord-rules-top-grid #classification-manual-mode-host > .category-option-row .category-select-trigger {
+    width: 100%;
+}
+:root body[data-coordinate-editor] .coord-rules-top-grid #classification-manual-mode-host > .category-option-row .category-select-menu {
+    left: 0;
+    right: auto;
+    min-width: 100%;
+}
+:root body[data-coordinate-editor] .coord-refresh-timing-card {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 10px;
+}
 :root body[data-coordinate-editor] .coord-refresh-timing-row {
     display: flex;
     flex-wrap: wrap;
@@ -1631,10 +1792,22 @@
     justify-content: space-between;
     gap: 12px;
 }
+:root body[data-coordinate-editor] .coord-subtle-subcard {
+    padding: 12px 14px;
+    border-radius: 10px;
+    border: 1px solid var(--line);
+    background: var(--panel-solid);
+}
+:root body[data-coordinate-editor] .coord-size-pill[data-tone="applied"] {
+    background: var(--accent-soft);
+    border-color: transparent;
+    color: var(--accent);
+    font-weight: 600;
+}
 :root body[data-coordinate-editor] .coord-rules-two-col {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 14px;
+    gap: 12px;
     align-items: start;
 }
 @media (max-width: 780px) {

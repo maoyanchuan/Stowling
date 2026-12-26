@@ -48,14 +48,12 @@
         const layerPrev = root.querySelector("#category-scan-layer-prev");
         const layerNext = root.querySelector("#category-scan-layer-next");
         const layerMeta = root.querySelector("#category-scan-layer-meta");
-        const scanOptionsBar = root.querySelector("#category-scan-options-bar");
         const recognitionResolvedPill = root.querySelector("#recognition-mode-resolved-pill");
         const recognitionRescanBtn = root.querySelector("#recognition-mode-rescan");
-        const autoStandingToggle = root.querySelector("#category-scan-auto-standing");
-        const boxPlacementToggle = root.querySelector("#category-scan-box-placement");
-        const reachPill = root.querySelector("#category-scan-reach-pill");
-        const boxPill = root.querySelector("#category-scan-box-pill");
-        const boxWarningEl = root.querySelector("#category-scan-box-warning");
+        const canvasStationPill = root.querySelector("#canvas-mode-station-pill");
+        const canvasBoxPill = root.querySelector("#canvas-mode-box-pill");
+        const overviewCanvasFlags = root.querySelector("#overview-canvas-flags");
+        const classAdvPill = root.querySelector("#classification-advanced-pill");
         const results = root.querySelector("#category-scan-results");
         const scanStorage = root.querySelector("#category-scan-storage");
         const tabsBar = root.querySelector("#category-workspace-tabs");
@@ -218,7 +216,8 @@
             get: () => ({
                 enabled: boxPlacementEnabled,
                 position: draft?.boxPlacementPosition ? copy(draft.boxPlacementPosition) : null,
-                warning: boxPlacementWarning
+                warning: boxPlacementWarning,
+                pending
             }),
             set: position => {
                 if (!draft) return;
@@ -238,6 +237,13 @@
                 boxPlacementWarning = "";
                 void requestScan("confirm");
             }
+        }, {
+            get: () => ({
+                enabled: autoStandingEnabled,
+                reach: draft?.playerReach ?? null,
+                pending
+            }),
+            toggle: next => setAutoStandingEnabled(Boolean(next))
         });
         const syncSelect = helpers.bindMode(modeRow, () => {
             generation++;
@@ -465,9 +471,22 @@
             return typeof raw === "number" && Number.isFinite(raw) && raw > 0 ? raw : 4.5;
         }
 
+        function setAutoStandingEnabled(next) {
+            autoStandingEnabled = Boolean(next);
+            if (draft) {
+                draft.autoStandingEnabled = autoStandingEnabled;
+                if (autoStandingEnabled && groups.every(g => !(g.standingPlan?.points?.length))) {
+                    stationRecommendations(false);
+                } else {
+                    notifyChanged();
+                }
+            } else {
+                update(false);
+            }
+        }
+
         function setBoxPlacementEnabled(next) {
             boxPlacementEnabled = Boolean(next);
-            if (boxPlacementToggle) boxPlacementToggle.checked = boxPlacementEnabled;
             if (!draft) {
                 boxPlacementWarning = "";
                 update(false);
@@ -1065,32 +1084,36 @@
             const totalIssues = abnormalSlices.length + supportProblems.length
                 + (supportInfo?.zoneProblem ? 1 : 0);
 
-            if (scanning) {
+                if (scanning) {
                 const check = Adapter
                     ? Adapter.extractLastCheck(baseline, draft)
                     : {checked: false, totalSlices: null, validSlices: null,
                         abnormalSlices: null, skippedDisplaySlots: null, groupCount: groups.length};
                 validLabel.textContent = "有效切片";
-                abnormalLabel.textContent = "异常状态";
+                abnormalLabel.textContent = "状态";
                 if (!check.checked) {
                     validValue.textContent = "尚未核对";
-                    validMeta.textContent = draft ? `每片 ${Math.max(1, check.groupCount)} 组 · 待确认` : "请先扫描选区";
-                    abnormalValue.textContent = "—";
+                    validMeta.textContent = draft ? `每片 ${Math.max(1, check.groupCount)} 组` : "待扫描";
+                    abnormalValue.textContent = "待核对";
                     abnormalMeta.textContent = "核对后显示";
                     if (skippedMeta) skippedMeta.textContent = "";
                     if (abnormalCard) delete abnormalCard.dataset.tone;
                 } else {
                     validValue.textContent = `${check.validSlices} / ${check.totalSlices} 片`;
-                    validMeta.textContent = `每片 ${Math.max(1, check.groupCount)} 组绑定`;
+                    validMeta.textContent = `每片 ${Math.max(1, check.groupCount)} 组`;
                     abnormalValue.textContent = totalIssues > 0 ? `${totalIssues} 处异常` : "全部正常";
                     abnormalMeta.textContent = totalIssues > 0 ? "异常片已跳过，可点查看明细" : "全部通过核对";
                     if (skippedMeta) {
                         skippedMeta.textContent = check.skippedDisplaySlots > 0
-                            ? `跳过 ${check.skippedDisplaySlots} 个空展示位` : "";
+                            ? `· 跳过 ${check.skippedDisplaySlots} 空位` : "";
                     }
                     if (abnormalCard) {
                         abnormalCard.dataset.tone = totalIssues > 0 ? "warning" : "good";
                     }
+                }
+                if (overviewCanvasFlags) {
+                    overviewCanvasFlags.hidden = !draft;
+                    overviewCanvasFlags.textContent = `站位：${autoStandingEnabled ? "自动按手长" : "手动"} · 放盒：${boxPlacementEnabled ? "已指定" : "未启用"}`;
                 }
                 if (overviewRefreshBtn) {
                     const canRefresh = Boolean(applied && valid);
@@ -1114,14 +1137,6 @@
                         liveBanner.hidden = false;
                         liveBanner.dataset.tone = "pending";
                         liveBanner.textContent = `展示物更新完成：${s.validSlices} / ${s.totalSlices} 片有效${suffix}。`;
-                    } else if (draft && !valid) {
-                        liveBanner.hidden = false;
-                        liveBanner.dataset.tone = "stale";
-                        liveBanner.textContent = "总选区已变化，旧核对记录已过期，请在「单片与选区」重新扫描。";
-                    } else if (draft && !applied) {
-                        liveBanner.hidden = false;
-                        liveBanner.dataset.tone = "pending";
-                        liveBanner.textContent = "识别规则或单片已改动，请在「单片与选区」点击「确认单片并应用」。";
                     } else {
                         liveBanner.hidden = true;
                         liveBanner.textContent = "";
@@ -1145,6 +1160,10 @@
                     ? "按展示框大类分流" : "手动配置的绑定范围";
                 if (skippedMeta) skippedMeta.textContent = "";
                 if (abnormalCard) delete abnormalCard.dataset.tone;
+                if (overviewCanvasFlags) {
+                    overviewCanvasFlags.hidden = true;
+                    overviewCanvasFlags.textContent = "";
+                }
                 if (overviewRefreshBtn) overviewRefreshBtn.hidden = true;
                 if (overviewViewIssuesBtn) overviewViewIssuesBtn.hidden = totalIssues === 0;
                 if (liveBanner) {
@@ -1211,6 +1230,18 @@
                 classAdvToggle.setAttribute("aria-expanded", String(classAdvOpen));
                 classAdvPanel.hidden = !classAdvOpen;
             }
+            if (classAdvPill) {
+                const exCount = Number(Boolean(options.ignoreMarkerPositions))
+                    + Number(Boolean(options.multiItemBindingsEnabled))
+                    + Number(Boolean(options.ignoreRepeatedBlocks));
+                classAdvPill.textContent = exCount > 0 ? `已启用 ${exCount} 项` : "未启用";
+                classAdvPill.dataset.tone = exCount > 0 ? "applied" : "";
+            }
+            const legSupHost = root.querySelector("#classification-legacy-support-host");
+            if (legSupHost) {
+                const supportLegacyVisible = !root.querySelector("#support-legacy-notice")?.hidden;
+                legSupHost.hidden = !supportLegacyVisible;
+            }
             renderGroupExceptionsSummary();
             // 同步顶部紧凑总选区条
             const regionNow = currentRegion();
@@ -1238,8 +1269,8 @@
             }
             if (tabHintEl) {
                 tabHintEl.textContent = activeTab === "slice"
-                    ? "调整总选区或单片后请点击「确认单片并应用」"
-                    : "修改储存与规则设置会自动保存，无需重新扫描";
+                    ? "站位与放盒开关已收进画布第 3、4 步内，修改后点「确认单片并应用」"
+                    : "修改储存与识别规则会自动保存，无需重新扫描";
             }
         }
 
@@ -1405,40 +1436,8 @@
                 }
             }
             if (overallCard) overallCard.hidden = false;
-            if (scanOptionsBar) scanOptionsBar.hidden = !scanning;
-            if (autoStandingToggle) {
-                autoStandingToggle.checked = autoStandingEnabled;
-                autoStandingToggle.disabled = pending;
-            }
-            if (boxPlacementToggle) {
-                boxPlacementToggle.checked = boxPlacementEnabled;
-                boxPlacementToggle.disabled = pending;
-            }
-            if (reachPill) {
-                const reachVal = draft?.playerReach;
-                if (typeof reachVal === "number" && Number.isFinite(reachVal) && reachVal > 0) {
-                    reachPill.hidden = false;
-                    reachPill.textContent = `手长 ${Number(reachVal.toFixed(2))} 格`;
-                } else {
-                    reachPill.hidden = true;
-                    reachPill.textContent = "";
-                }
-            }
-            if (boxPill) {
-                const bp = boxPlacementEnabled ? draft?.boxPlacementPosition : null;
-                if (bp) {
-                    boxPill.hidden = false;
-                    boxPill.textContent = `${bp.x}, ${bp.y}, ${bp.z}`;
-                } else {
-                    boxPill.hidden = true;
-                    boxPill.textContent = "";
-                }
-            }
-            if (boxWarningEl) {
-                const showWarn = scanning && boxPlacementEnabled && Boolean(boxPlacementWarning);
-                boxWarningEl.hidden = !showWarn;
-                boxWarningEl.textContent = showWarn ? boxPlacementWarning : "";
-            }
+            if (canvasStationPill) canvasStationPill.hidden = !autoStandingEnabled;
+            if (canvasBoxPill) canvasBoxPill.hidden = !boxPlacementEnabled;
             if (recognitionResolvedPill) {
                 const currentOptions = helpers.readOptions?.() || {};
                 const isAuto = !currentOptions.recognitionMode || currentOptions.recognitionMode === "auto";
@@ -1453,9 +1452,7 @@
                 }
             }
             if (recognitionRescanBtn) {
-                recognitionRescanBtn.hidden = !scanning || !draft;
-                recognitionRescanBtn.disabled = pending || !currentRegion();
-                recognitionRescanBtn.textContent = pending ? "扫描中…" : "按此方式重新扫描";
+                recognitionRescanBtn.hidden = true;
             }
             if (canvasStage) canvasStage.hidden = !scanning || !draft;
             if (rulesPanel) rulesPanel.hidden = false;
@@ -1663,12 +1660,12 @@
                         actionLabel: "", actionType: ""};
                 } else if (!currentRegion()) {
                     nextStep = {tone: "idle",
-                        text: "请先在「单片与选区」填写总选区的 6 个整数坐标。",
+                        text: "请先在「单片画布」填写总选区的 6 个整数坐标。",
                         actionLabel: activeTab !== "slice" ? "去填写总选区 →" : "",
                         actionType: "layout-setup"};
                 } else if (!draft) {
                     nextStep = {tone: "idle",
-                        text: "请先在「单片与选区」点击「开始扫描」，确认单片并应用。",
+                        text: "请先在「单片画布」点击「开始扫描」，确认单片并应用。",
                         actionLabel: activeTab !== "slice" ? "去扫描 →" : "",
                         actionType: "layout-setup"};
                 } else if (!valid) {
@@ -1679,11 +1676,11 @@
                 } else if (lastConfirmEmpty || allFailed) {
                     nextStep = {tone: "error",
                         text: `当前 0 / ${draft.sliceCount} 片有效，无法保存；请查看异常原因并校正单片。`,
-                        actionLabel: activeTab !== "slice" ? "去单片与选区 →" : "",
+                        actionLabel: activeTab !== "slice" ? "去单片画布 →" : "",
                         actionType: "layout-canvas"};
                 } else if (!applied) {
                     nextStep = {tone: "pending",
-                        text: "识别规则或单片已变化，请前往「单片与选区」点击「确认单片并应用」。",
+                        text: "识别规则或单片已变化，请前往「单片画布」点击「确认单片并应用」。",
                         actionLabel: activeTab !== "slice" ? "去核对并应用 →" : "",
                         actionType: "layout-apply"};
                 } else if (pendingRefreshSave) {
@@ -1800,8 +1797,9 @@
             notifyChanged();
         }
 
-        /** @param {object} scan @returns {void} */
-        function acceptScan(scan) {
+        /** @param {object} scan @param {boolean} [preserveMode] @returns {void} */
+        function acceptScan(scan, preserveMode = false) {
+            const prevMode = preserveMode ? annotations.getMode?.() : "blocks";
             draft = copy(scan);
             autoStandingEnabled = Boolean(scan.autoStandingEnabled);
             boxPlacementEnabled = Boolean(scan.boxPlacementEnabled);
@@ -1813,6 +1811,9 @@
             size = scan.canvasSize || null;
             canvas.reset();
             annotations.reset();
+            if (preserveMode && prevMode && prevMode !== "blocks") {
+                annotations.setMode?.(prevMode);
+            }
             inspectCell(null);
             writeGroups();
         }
@@ -1900,7 +1901,7 @@
                 });
                 if (requestId !== generation || mode.value !== "scan"
                         || key !== regionKey(currentRegion())) return;
-                acceptScan(result.scan);
+                acceptScan(result.scan, confirming);
                 boxPlacementWarning = String(result.boxPlacementWarning || "");
                 if (!confirming) {
                     activeTab = "slice";
@@ -2148,22 +2149,6 @@
             plane = Math.min(Number(layer.max), plane + 1);
             canvas.reset();
             update(false);
-        });
-        autoStandingToggle?.addEventListener("change", () => {
-            autoStandingEnabled = autoStandingToggle.checked;
-            if (draft) {
-                draft.autoStandingEnabled = autoStandingEnabled;
-                if (autoStandingEnabled && groups.every(g => !(g.standingPlan?.points?.length))) {
-                    stationRecommendations(false);
-                } else {
-                    notifyChanged();
-                }
-            } else {
-                update(false);
-            }
-        });
-        boxPlacementToggle?.addEventListener("change", () => {
-            setBoxPlacementEnabled(boxPlacementToggle.checked);
         });
         for (const eventName of ["input", "change"]) {
             root.addEventListener(eventName, event => {

@@ -135,6 +135,9 @@
 }
 
 body[data-page="coordinates"] .classic-slice .slice-modes button {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
     min-height: 29px;
     padding: 4px 12px;
     border: 0;
@@ -148,6 +151,18 @@ body[data-page="coordinates"] .classic-slice .slice-modes button {
     box-shadow: none;
     transform: none;
     transition: background-color 120ms ease, color 120ms ease;
+}
+
+.canvas-mode-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 0 5px;
+    border-radius: 999px;
+    font-size: 10.5px;
+    font-weight: 600;
+    line-height: 1.5;
+    background: var(--accent-soft);
+    color: var(--accent);
 }
 
 body[data-page="coordinates"] .classic-slice .slice-modes button:hover:not(:disabled) {
@@ -287,15 +302,15 @@ body[data-page="coordinates"] .scan-layer-stepper button:hover:not(:disabled) {
 
 .classic-slice[data-canvas-mode="areas"] .classic-workspace,
 .classic-slice[data-canvas-mode="box"] .classic-workspace {
-    grid-template-columns: 214px minmax(0, 1fr);
+    grid-template-columns: 232px minmax(0, 1fr);
 }
 
 .classic-slice[data-canvas-mode="stations"] .classic-workspace {
-    grid-template-columns: 214px minmax(0, 1fr);
+    grid-template-columns: 232px minmax(0, 1fr);
 }
 
 .classic-slice[data-canvas-mode="stations"][data-has-station="true"] .classic-workspace {
-    grid-template-columns: 202px minmax(0, 1fr) 244px;
+    grid-template-columns: 224px minmax(0, 1fr) 244px;
 }
 
 /* 左侧工具卡 & 右侧站位检查卡 */
@@ -456,8 +471,8 @@ body[data-page="coordinates"] .classic-slice .classic-palette button.palette-era
     cursor: pointer;
 }
 
-.area-sidebar label input[type="checkbox"],
-.station-inspector label input[type="checkbox"] {
+.area-sidebar label input[type="checkbox"]:not([role="switch"]),
+.station-inspector label input[type="checkbox"]:not([role="switch"]) {
     width: 15px;
     height: 15px;
     flex: none;
@@ -746,6 +761,64 @@ body[data-page="coordinates"] .classic-slice .station-delete-btn:hover:not(:disa
     font-size: 11.5px;
     line-height: 1.45;
     flex: none;
+}
+
+/* 站位 & 放盒内置统一开关卡（消除画布外重复开关条） */
+.canvas-auto-card {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 10px 11px;
+    border-radius: 10px;
+    border: 1px solid var(--accent);
+    background: var(--accent-soft);
+    flex: none;
+}
+
+.canvas-auto-card.is-off {
+    border-color: var(--line);
+    background: var(--panel-solid);
+}
+
+.canvas-auto-card-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.canvas-auto-card-top > div {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 0;
+}
+
+.canvas-auto-card-top strong {
+    font-size: 12.5px;
+    font-weight: 650;
+    color: var(--text);
+}
+
+.canvas-auto-card-sub {
+    font-size: 11px;
+    color: var(--muted);
+}
+
+.canvas-auto-card-desc {
+    margin: 0;
+    font-size: 11.5px;
+    line-height: 1.45;
+    color: var(--muted);
+}
+
+.box-coord-summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 12px;
+    color: var(--muted);
 }
 
 /* 放盒坐标侧栏 */

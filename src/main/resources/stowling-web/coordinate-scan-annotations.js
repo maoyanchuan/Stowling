@@ -32,7 +32,8 @@
      * @param {object} [boxAccess]
      * @returns {object} */
     function create(root, read, write, readUnassigned, validStations, worldPoint,
-            recommend, applyRecommendations, showPlane, toRegion, boxAccess = null) {
+            recommend, applyRecommendations, showPlane, toRegion, boxAccess = null,
+            stationAutoAccess = null) {
         const figure = root.querySelector(".classic-slice");
         const svg = figure.querySelector(".classic-board svg");
         const palette = figure.querySelector(".classic-palette");
@@ -428,6 +429,43 @@
 
         /** @param {object[]} groups @param {Map} points @returns {void} */
         function renderStations(groups, points) {
+            if (stationAutoAccess) {
+                const autoState = stationAutoAccess.get?.() || {enabled: false, reach: null, pending: false};
+                const autoCard = html("div");
+                autoCard.className = "canvas-auto-card" + (autoState.enabled ? "" : " is-off");
+                const autoTop = html("div");
+                autoTop.className = "canvas-auto-card-top";
+                const autoCopy = html("div");
+                const autoTitle = html("strong", "按手长自动选站位");
+                autoCopy.append(autoTitle);
+                if (typeof autoState.reach === "number" && Number.isFinite(autoState.reach) && autoState.reach > 0) {
+                    const reachPill = html("span", `手长 ${Number(autoState.reach.toFixed(2))} 格`);
+                    reachPill.id = "category-scan-reach-pill";
+                    reachPill.className = "coord-size-pill mono-num";
+                    autoCopy.append(reachPill);
+                }
+                const swWrap = html("label");
+                swWrap.className = "coord-switch";
+                const sw = document.createElement("input");
+                sw.id = "category-scan-auto-standing";
+                sw.type = "checkbox";
+                sw.setAttribute("role", "switch");
+                sw.setAttribute("aria-label", "根据手长自动选择指定站位");
+                sw.checked = Boolean(autoState.enabled);
+                sw.disabled = Boolean(locked || autoState.pending);
+                sw.dataset.focusKey = "station-auto-toggle";
+                sw.addEventListener("change", () => {
+                    stationAutoAccess.toggle?.(sw.checked);
+                });
+                swWrap.append(sw);
+                autoTop.append(autoCopy, swWrap);
+                const autoDesc = html("p", autoState.enabled
+                    ? "已开启：扫描时按真实手长自动计算并合并站位，下方仍可微调。"
+                    : "默认关闭；开启后扫描时自动按手长计算并合并站位。");
+                autoDesc.className = "canvas-auto-card-desc";
+                autoCard.append(autoTop, autoDesc);
+                side.append(autoCard);
+            }
             const adding = placing && !stationKey;
             const add = button(adding ? "取消添加" : "添加站位", () => {
                 stationKey = "";
@@ -693,31 +731,65 @@
 
         /** @returns {void} */
         function renderBoxEditor() {
-            const state = boxAccess?.get?.() || {enabled: false, position: null, warning: ""};
+            const state = boxAccess?.get?.() || {enabled: false, position: null, warning: "", pending: false};
             const wrap = html("div");
             wrap.className = "box-editor-panel";
-            wrap.append(html("strong", "指定放盒坐标（随单片平移）"));
+
+            const autoCard = html("div");
+            autoCard.className = "canvas-auto-card" + (state.enabled ? "" : " is-off");
+            const autoTop = html("div");
+            autoTop.className = "canvas-auto-card-top";
+            const autoCopy = html("div");
+            autoCopy.append(html("strong", "启用指定放盒坐标"));
+            const sub = html("span", "随单片自动平移");
+            sub.className = "canvas-auto-card-sub";
+            autoCopy.append(sub);
+            const swWrap = html("label");
+            swWrap.className = "coord-switch";
+            const sw = document.createElement("input");
+            sw.id = "category-scan-box-placement";
+            sw.type = "checkbox";
+            sw.setAttribute("role", "switch");
+            sw.setAttribute("aria-label", "指定放盒坐标");
+            sw.checked = Boolean(state.enabled);
+            sw.disabled = Boolean(locked || state.pending);
+            sw.dataset.focusKey = "box-enable";
+            sw.addEventListener("change", () => {
+                boxAccess?.toggle?.(sw.checked);
+            });
+            swWrap.append(sw);
+            autoTop.append(autoCopy, swWrap);
             const note = html("p", state.enabled
-                ? "在右侧画布直接点击格子可修改放盒点，也可手动输入坐标或重新自动推荐。"
-                : "当前未开启指定放盒坐标（默认关闭）。开启后会自动推荐一个安全位置，并随单片平移。");
-            note.className = "settings-description";
-            wrap.append(note);
+                ? "已开启：点击画布任意格即可改放盒点，也可手动输入或自动推荐。"
+                : "默认关闭；开启后自动推荐一个安全放盒点并随单片平移。");
+            note.className = "canvas-auto-card-desc";
+            autoCard.append(autoTop, note);
+            wrap.append(autoCard);
+
             if (!state.enabled) {
-                const enableBtn = button("开启指定放盒坐标", () => {
-                    boxAccess?.toggle?.(true);
-                });
-                enableBtn.dataset.focusKey = "box-enable";
-                wrap.append(enableBtn);
                 side.append(wrap);
-                status.textContent = "指定放盒坐标默认关闭；开启后会在画布中显示并支持修改。";
+                status.textContent = "指定放盒坐标默认关闭；打开上方开关或直接点击画布任意格即可启用。";
                 return;
             }
             if (state.warning) {
                 const warn = html("p", state.warning);
+                warn.id = "category-scan-box-warning";
                 warn.className = "station-edge-note";
+                warn.setAttribute("role", "status");
+                warn.setAttribute("aria-live", "polite");
                 wrap.append(warn);
             }
             const pos = state.position;
+            if (pos) {
+                const pillRow = html("div");
+                pillRow.className = "box-coord-summary";
+                pillRow.append(html("span", "当前坐标"));
+                const pill = html("span", `${pos.x}, ${pos.y}, ${pos.z}`);
+                pill.id = "category-scan-box-pill";
+                pill.className = "coord-size-pill mono-num";
+                pillRow.append(pill);
+                wrap.append(pillRow);
+            }
             const fields = html("div");
             fields.className = "box-coord-inputs";
             const inputs = {};
@@ -774,10 +846,7 @@
             actions.className = "box-editor-actions";
             const recommendBtn = button("自动推荐安全点", () => boxAccess?.recommend?.());
             recommendBtn.dataset.focusKey = "box-recommend";
-            const disableBtn = button("关闭指定放盒", () => boxAccess?.toggle?.(false));
-            disableBtn.className = "danger";
-            disableBtn.dataset.focusKey = "box-disable";
-            actions.append(recommendBtn, disableBtn);
+            actions.append(recommendBtn);
             wrap.append(actions);
             side.append(wrap);
             status.textContent = pos
@@ -973,9 +1042,6 @@
                 if (mode === "stations" && region && !stationKey) {
                     stationKey = stations(read()).keys().next().value || "";
                 }
-                if (mode === "box" && boxAccess && !boxAccess.get?.()?.enabled) {
-                    boxAccess.toggle?.(true);
-                }
                 syncMode();
             });
         }
@@ -998,7 +1064,13 @@
             edgeNotes = new Map();
             tool = "marker";
         }
-        return {render, refresh, reset};
+        return {render, refresh, reset, getMode: () => mode, setMode: next => {
+            if (!next || mode === next) return;
+            cancel();
+            mode = next;
+            placing = false;
+            syncMode();
+        }};
     }
     window.StowlingScanAnnotations = {create};
 })();

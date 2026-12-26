@@ -8,6 +8,7 @@ import dev.stowling.v2.control.AutoClassifyTaskRequest;
 import dev.stowling.v2.control.AutoClassifyTaskUpdateRequest;
 import dev.stowling.v2.control.V2ControlService.CoordinateDirectory;
 import dev.stowling.v2.model.AutoClassifyDefinition;
+import dev.stowling.v2.model.CacheIntakePolicy;
 import dev.stowling.v2.model.ClassificationRemainderPolicy;
 import dev.stowling.v2.model.EmptyBoxWarehousePolicy;
 import dev.stowling.v2.model.TaskCleanupPolicy;
@@ -44,6 +45,10 @@ final class AutoClassifyEditorScreen extends MenuScreen {
     private boolean robotOverflowEnabled;
     private YieldMode yieldMode;
     private String cleanupDestRef;
+    private boolean cachePackingEnabled;
+    private String cachePackingEmptyBoxRef;
+    private String cachePackingThresholdText;
+    private CacheIntakePolicy.PackingMode cachePackingMode;
     private Component feedback;
     private boolean feedbackError;
 
@@ -59,8 +64,8 @@ final class AutoClassifyEditorScreen extends MenuScreen {
         if (editing == null) {
             this.name = this.kind == AutoClassifyDefinition.Kind.PICKUP ? "掉落物拾取" : "自动分类";
             this.detectionRef = "";
-            this.pickupRadiusText = "16";
-            this.intervalText = "3";
+            this.pickupRadiusText = "";
+            this.intervalText = "5";
             this.cacheLocationRef = "";
             this.zoneRefs = new ArrayList<>();
             this.sourceBoxPreprocess = false;
@@ -72,6 +77,10 @@ final class AutoClassifyEditorScreen extends MenuScreen {
             this.robotOverflowEnabled = false;
             this.yieldMode = YieldMode.STAGE;
             this.cleanupDestRef = "";
+            this.cachePackingEnabled = false;
+            this.cachePackingEmptyBoxRef = "";
+            this.cachePackingThresholdText = "80";
+            this.cachePackingMode = CacheIntakePolicy.PackingMode.SAME_ITEM;
         } else {
             this.name = editing.name();
             this.detectionRef = editing.detection() == null
@@ -79,12 +88,20 @@ final class AutoClassifyEditorScreen extends MenuScreen {
                     ? "" : editing.detection().coordinateRef();
             this.pickupRadiusText = editing.detection() == null
                     || editing.detection().pickupRadius() == null
-                    ? "16" : Integer.toString(editing.detection().pickupRadius());
+                    ? "" : Integer.toString(editing.detection().pickupRadius());
             this.intervalText = editing.detection() == null
                     || editing.detection().intervalSeconds() == null
-                    ? "3" : Integer.toString(editing.detection().intervalSeconds());
+                    ? "5" : Integer.toString(editing.detection().intervalSeconds());
             this.cacheLocationRef = editing.cacheLocationRef() == null
                     ? "" : editing.cacheLocationRef();
+            var pack = editing.cachePolicy();
+            this.cachePackingEnabled = pack != null && pack.enabled();
+            this.cachePackingEmptyBoxRef = pack == null || pack.emptyBoxSourceRef() == null
+                    ? "" : pack.emptyBoxSourceRef();
+            this.cachePackingThresholdText = pack == null
+                    ? "80" : Integer.toString(pack.thresholdPercent());
+            this.cachePackingMode = pack == null || pack.packingMode() == null
+                    ? CacheIntakePolicy.PackingMode.SAME_ITEM : pack.packingMode();
             this.zoneRefs = new ArrayList<>();
             if (editing.classificationAreas() != null) {
                 for (var area : editing.classificationAreas()) {
@@ -127,17 +144,28 @@ final class AutoClassifyEditorScreen extends MenuScreen {
         boolean hasClassify = kind != AutoClassifyDefinition.Kind.PICKUP;
 
         if (hasPickup) {
-            addButton(Component.literal("检测点: "
+            boolean isRegionDetection = detectionRef != null && detectionRef.startsWith("region:");
+            addButton(Component.literal("检测位置: "
                     + TaskEditorData.resolveRefLabel(directory, detectionRef)),
                     fx, y, fw, () -> minecraft.gui.setScreen(ResourcePickerScreen.single(
                             this, label("pick_location"), directory,
-                            EnumSet.of(Kind.COORDINATE), detectionRef, false,
-                            picked -> detectionRef = picked)));
+                            EnumSet.of(Kind.COORDINATE, Kind.REGION), detectionRef, false,
+                            picked -> {
+                                detectionRef = picked;
+                                if (picked != null && picked.startsWith("region:")) {
+                                    pickupRadiusText = "";
+                                }
+                            })));
             y += ROW + 2;
-            addInput(Component.literal("半径"), fx, y, 80, pickupRadiusText,
-                    v -> pickupRadiusText = v);
-            addInput(Component.literal("间隔(秒)"), fx + 86, y, 80, intervalText,
-                    v -> intervalText = v);
+            if (!isRegionDetection) {
+                addInput(Component.literal("半径(默认4)"), fx, y, 86, pickupRadiusText,
+                        v -> pickupRadiusText = v);
+                addInput(Component.literal("间隔(秒)"), fx + 92, y, 80, intervalText,
+                        v -> intervalText = v);
+            } else {
+                addInput(Component.literal("间隔(秒)"), fx, y, 80, intervalText,
+                        v -> intervalText = v);
+            }
             y += ROW + 2;
         }
 
@@ -145,9 +173,36 @@ final class AutoClassifyEditorScreen extends MenuScreen {
                 + TaskEditorData.resolveRefLabel(directory, cacheLocationRef)),
                 fx, y, fw, () -> minecraft.gui.setScreen(ResourcePickerScreen.single(
                         this, label("pick_location"), directory,
-                        EnumSet.of(Kind.COORDINATE, Kind.REGION), cacheLocationRef, false,
+                        EnumSet.of(Kind.COORDINATE, Kind.REGION, Kind.WAREHOUSE), cacheLocationRef, false,
                         picked -> cacheLocationRef = picked)));
         y += ROW + 2;
+
+        if (kind == AutoClassifyDefinition.Kind.PICKUP) {
+            addToggle(Component.literal("缓存打包"), fx, y, 96, cachePackingEnabled, v -> {
+                cachePackingEnabled = v;
+                rebuildWidgets();
+            });
+            if (cachePackingEnabled) {
+                addInput(Component.literal("阈值%"), fx + 100, y, 56, cachePackingThresholdText,
+                        v -> cachePackingThresholdText = v);
+                addButton(Component.literal(cachePackingMode == CacheIntakePolicy.PackingMode.MIXED_ITEM
+                        ? "混杂打包" : "同类打包"), fx + 160, y, 84, () -> {
+                    cachePackingMode = cachePackingMode == CacheIntakePolicy.PackingMode.MIXED_ITEM
+                            ? CacheIntakePolicy.PackingMode.SAME_ITEM
+                            : CacheIntakePolicy.PackingMode.MIXED_ITEM;
+                    rebuildWidgets();
+                });
+                y += ROW + 2;
+                addButton(Component.literal("空盒位置: "
+                        + TaskEditorData.resolveRefLabel(directory, cachePackingEmptyBoxRef)),
+                        fx, y, fw, () -> minecraft.gui.setScreen(ResourcePickerScreen.single(
+                                this, label("pick_location"), directory,
+                                EnumSet.of(Kind.COORDINATE, Kind.REGION, Kind.WAREHOUSE),
+                                cachePackingEmptyBoxRef, false,
+                                picked -> cachePackingEmptyBoxRef = picked)));
+            }
+            y += ROW + 2;
+        }
 
         if (hasClassify) {
             addButton(Component.literal("目标分类区: "
@@ -239,7 +294,9 @@ final class AutoClassifyEditorScreen extends MenuScreen {
                 return;
             }
             try {
-                int radius = Integer.parseInt(pickupRadiusText.strip());
+                boolean isRegion = detectionRef.startsWith("region:");
+                Integer radius = isRegion || pickupRadiusText == null || pickupRadiusText.isBlank()
+                        ? null : Integer.parseInt(pickupRadiusText.strip());
                 int interval = Integer.parseInt(intervalText.strip());
                 detection = new AutoClassifyDetectionRequest(detectionRef, radius, interval);
             } catch (NumberFormatException error) {
@@ -247,6 +304,26 @@ final class AutoClassifyEditorScreen extends MenuScreen {
                 feedbackError = true;
                 return;
             }
+        }
+        CacheIntakePolicy packPolicy = editing == null ? CacheIntakePolicy.DEFAULT : editing.cachePolicy();
+        if (kind == AutoClassifyDefinition.Kind.PICKUP) {
+            int threshold = 80;
+            try {
+                if (cachePackingThresholdText != null && !cachePackingThresholdText.isBlank()) {
+                    threshold = Integer.parseInt(cachePackingThresholdText.strip());
+                }
+            } catch (NumberFormatException error) {
+                feedback = label("invalid_number");
+                feedbackError = true;
+                return;
+            }
+            if (cachePackingEnabled && (cachePackingEmptyBoxRef == null || cachePackingEmptyBoxRef.isBlank())) {
+                feedback = Component.literal("请选择空盒位置");
+                feedbackError = true;
+                return;
+            }
+            packPolicy = new CacheIntakePolicy(cachePackingEnabled, CacheIntakePolicy.Mode.PACK_FIRST,
+                    threshold, cachePackingEnabled ? cachePackingEmptyBoxRef : null, cachePackingMode);
         }
         List<AutoClassifyAreaRequest> areas = hasClassify
                 ? zoneRefs.stream().map(AutoClassifyAreaRequest::new).toList() : List.of();
@@ -288,6 +365,7 @@ final class AutoClassifyEditorScreen extends MenuScreen {
                 oldRem == null ? List.of() : oldRem.overflowDestinationRefs()) : null;
 
         var finalDetection = detection;
+        var finalPackPolicy = packPolicy;
         feedback = label("saving");
         feedbackError = false;
         CompletableFuture.runAsync(() -> {
@@ -297,7 +375,7 @@ final class AutoClassifyEditorScreen extends MenuScreen {
                         cacheLocationRef, areas, TaskPriority.NORMAL,
                         hasClassify && robotOverflowEnabled, cleanup,
                         overflowEnabled && !overflowDestRef.isBlank() ? overflowDestRef : null,
-                        null, kind, null, null, false, remainder,
+                        finalPackPolicy, kind, null, null, false, remainder,
                         null, false, sourceBoxPreprocess));
             } else {
                 controls.updateAutoClassifyTask(editing.id(), new AutoClassifyTaskUpdateRequest(
@@ -305,7 +383,7 @@ final class AutoClassifyEditorScreen extends MenuScreen {
                         finalDetection, cacheLocationRef, areas, editing.collectionPriority(),
                         hasClassify && robotOverflowEnabled, cleanup,
                         overflowEnabled && !overflowDestRef.isBlank() ? overflowDestRef : null,
-                        editing.cachePolicy(), kind, editing.followUpTaskRef(),
+                        finalPackPolicy, kind, editing.followUpTaskRef(),
                         editing.followUpDelaySeconds(), editing.followUpEnabled(), remainder,
                         editing.robotWarehouseMixedBoxes(),
                         editing.packingRecoveryStandBeforePlaceEnabled(),
@@ -332,12 +410,22 @@ final class AutoClassifyEditorScreen extends MenuScreen {
         graphics.text(font, label("name"), left, ry, 0xFFDDDDDD);
         ry += ROW + 2;
         if (kind != AutoClassifyDefinition.Kind.CLASSIFICATION) {
-            graphics.text(font, Component.literal("检测坐标"), left, ry, 0xFFDDDDDD);
+            graphics.text(font, Component.literal("检测位置"), left, ry, 0xFFDDDDDD);
             ry += ROW + 2;
-            graphics.text(font, Component.literal("半径 / 间隔"), left, ry, 0xFFDDDDDD);
+            boolean isRegionDetection = detectionRef != null && detectionRef.startsWith("region:");
+            graphics.text(font, Component.literal(isRegionDetection ? "检测间隔" : "半径 / 间隔"),
+                    left, ry, 0xFFDDDDDD);
             ry += ROW + 2;
         }
         graphics.text(font, Component.literal("缓存位置"), left, ry, 0xFFDDDDDD);
+        if (kind == AutoClassifyDefinition.Kind.PICKUP) {
+            ry += ROW + 2;
+            graphics.text(font, Component.literal("缓存打包"), left, ry, 0xFFDDDDDD);
+            if (cachePackingEnabled) {
+                ry += ROW + 2;
+                graphics.text(font, Component.literal("空盒位置"), left, ry, 0xFFDDDDDD);
+            }
+        }
         if (kind != AutoClassifyDefinition.Kind.PICKUP) {
             ry += ROW + 2;
             graphics.text(font, Component.literal("目标分类区"), left, ry, 0xFFDDDDDD);

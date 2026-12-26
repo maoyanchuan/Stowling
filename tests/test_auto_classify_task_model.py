@@ -349,9 +349,15 @@ def test_new_draft_has_contract_defaults_without_a_name() -> None:
         "id": "",
         "coordinateId": "",
         "pickupRadius": "",
-        "detectionIntervalSeconds": "1",
+        "detectionIntervalSeconds": "5",
         "cacheLocationRef": "",
-        "cachePolicy": {"enabled": False, "mode": "PACK_FIRST", "thresholdPercent": 80},
+        "cachePolicy": {
+            "enabled": False,
+            "mode": "PACK_FIRST",
+            "thresholdPercent": 80,
+            "emptyBoxSourceRef": "",
+            "packingMode": "SAME_ITEM",
+        },
         "classificationAreas": [],
         "collectionPriority": "NORMAL",
         "enabled": False,
@@ -412,9 +418,15 @@ def test_draft_from_task_reads_only_flat_business_fields() -> None:
         "id": "auto-1",
         "coordinateId": "coordinate-1",
         "pickupRadius": "12",
-        "detectionIntervalSeconds": "1",
+        "detectionIntervalSeconds": "5",
         "cacheLocationRef": "region:cache-1",
-        "cachePolicy": {"enabled": False, "mode": "PACK_FIRST", "thresholdPercent": 80},
+        "cachePolicy": {
+            "enabled": False,
+            "mode": "PACK_FIRST",
+            "thresholdPercent": 80,
+            "emptyBoxSourceRef": "",
+            "packingMode": "SAME_ITEM",
+        },
         "classificationAreas": [{
             "categoryZoneId": "ore-zone",
         }, {
@@ -470,9 +482,15 @@ def test_draft_from_task_rejects_untyped_or_wrongly_typed_references() -> None:
         "id": "auto-2",
         "coordinateId": "",
         "pickupRadius": "8",
-        "detectionIntervalSeconds": "1",
+        "detectionIntervalSeconds": "5",
         "cacheLocationRef": "",
-        "cachePolicy": {"enabled": False, "mode": "PACK_FIRST", "thresholdPercent": 80},
+        "cachePolicy": {
+            "enabled": False,
+            "mode": "PACK_FIRST",
+            "thresholdPercent": 80,
+            "emptyBoxSourceRef": "",
+            "packingMode": "SAME_ITEM",
+        },
         "classificationAreas": [{
             "categoryZoneId": "",
         }],
@@ -584,10 +602,16 @@ def test_payload_serializes_only_post_fields_and_round_trips() -> None:
         "detection": {
             "coordinateRef": "coordinate:coordinate-1",
             "pickupRadius": 8,
-            "intervalSeconds": 1,
+            "intervalSeconds": 5,
         },
         "cacheLocationRef": "region:region-1",
-        "cachePolicy": {"enabled": False, "mode": "PACK_FIRST", "thresholdPercent": 80},
+        "cachePolicy": {
+            "enabled": False,
+            "mode": "PACK_FIRST",
+            "thresholdPercent": 80,
+            "emptyBoxSourceRef": "",
+            "packingMode": "SAME_ITEM",
+        },
         "classificationAreas": [{
             "categoryZoneRef": "category-zone:zone-1",
         }, {
@@ -619,9 +643,15 @@ def test_payload_serializes_only_post_fields_and_round_trips() -> None:
         "id": "auto-1",
         "coordinateId": "coordinate-1",
         "pickupRadius": "8",
-        "detectionIntervalSeconds": "1",
+        "detectionIntervalSeconds": "5",
         "cacheLocationRef": "region:region-1",
-        "cachePolicy": {"enabled": False, "mode": "PACK_FIRST", "thresholdPercent": 80},
+        "cachePolicy": {
+            "enabled": False,
+            "mode": "PACK_FIRST",
+            "thresholdPercent": 80,
+            "emptyBoxSourceRef": "",
+            "packingMode": "SAME_ITEM",
+        },
         "classificationAreas": [{
             "categoryZoneId": "zone-1",
         }, {
@@ -963,8 +993,20 @@ def test_cache_policy_defaults_and_selected_settings_survive_payload_round_trip(
         })()
         """
     )
-    default = {"enabled": False, "mode": "PACK_FIRST", "thresholdPercent": 80}
-    selected = {"enabled": True, "mode": "CLASSIFY_FIRST", "thresholdPercent": 65}
+    default = {
+        "enabled": False,
+        "mode": "PACK_FIRST",
+        "thresholdPercent": 80,
+        "emptyBoxSourceRef": "",
+        "packingMode": "SAME_ITEM",
+    }
+    selected = {
+        "enabled": True,
+        "mode": "CLASSIFY_FIRST",
+        "thresholdPercent": 65,
+        "emptyBoxSourceRef": "",
+        "packingMode": "SAME_ITEM",
+    }
     assert result == {"defaults": default, "legacy": default,
                       "saved": selected, "reopened": selected}
 
@@ -1000,7 +1042,13 @@ def test_packing_switch_survives_save_without_losing_its_settings(enabled: bool)
         }})()
         """
     )
-    assert result == {"enabled": enabled, "mode": "CLASSIFY_FIRST", "thresholdPercent": 65}
+    assert result == {
+        "enabled": enabled,
+        "mode": "CLASSIFY_FIRST",
+        "thresholdPercent": 65,
+        "emptyBoxSourceRef": "",
+        "packingMode": "SAME_ITEM",
+    }
 
 
 def test_legacy_packing_policy_is_disabled_but_keeps_its_selected_values() -> None:
@@ -1008,7 +1056,13 @@ def test_legacy_packing_policy_is_disabled_but_keeps_its_selected_values() -> No
         "window.StowlingAutoClassifyTaskModel.draftFromTask({cachePolicy: "
         "{mode: 'CLASSIFY_FIRST', thresholdPercent: 65}}).cachePolicy"
     )
-    assert result == {"enabled": False, "mode": "CLASSIFY_FIRST", "thresholdPercent": 65}
+    assert result == {
+        "enabled": False,
+        "mode": "CLASSIFY_FIRST",
+        "thresholdPercent": 65,
+        "emptyBoxSourceRef": "",
+        "packingMode": "SAME_ITEM",
+    }
 
 
 @pytest.mark.parametrize("enabled", [None, 0, "true"])
@@ -1233,28 +1287,50 @@ def test_retired_shulker_site_recovery_check_field_is_omitted_from_model_and_pay
     assert result == {"fresh": False, "loaded": False, "saved": False}
 
 
-def test_pickup_forces_cache_packing_disabled_in_draft_and_payload() -> None:
+def test_pickup_supports_region_detection_and_cache_packing_settings() -> None:
     result = _run("""(() => {
         const model = window.StowlingAutoClassifyTaskModel;
-        const loaded = model.draftFromTask({
-            kind: "PICKUP",
-            cacheLocationRef: "region:cache",
-            detection: {coordinateRef: "coordinate:point"},
-            collectionEnabled: true,
-            classificationEnabled: false,
-            collectionPriority: "NORMAL",
-            classificationAreas: [],
-            cachePolicy: {enabled: true, mode: "PACK_FIRST", thresholdPercent: 65},
-        });
-        const saved = model.payload(
-            {...loaded, cachePolicy: {enabled: true, mode: "PACK_FIRST", thresholdPercent: 65}},
-            {coordinates: [{id: "point"}], regions: [{id: "cache"}]},
-        );
-        return {
-            loadedEnabled: loaded.cachePolicy.enabled,
-            savedEnabled: saved.cachePolicy.enabled,
+        const resources = {
+            coordinates: [{id: "point", name: "点位"}],
+            regions: [{id: "drop-zone", name: "掉落区"}, {id: "cache", name: "缓存区"}, {id: "empty-boxes", name: "空盒区"}],
         };
+        const missingEmptyBox = model.validateDraft({
+            ...model.newDraft("PICKUP"),
+            coordinateId: "region:drop-zone",
+            cacheLocationRef: "region:cache",
+            cachePolicy: {enabled: true, mode: "PACK_FIRST", thresholdPercent: 75, emptyBoxSourceRef: "", packingMode: "MIXED_ITEM"},
+        }, resources);
+        const saved = model.payload({
+            ...model.newDraft("PICKUP"),
+            coordinateId: "region:drop-zone",
+            pickupRadius: "12",
+            cacheLocationRef: "region:cache",
+            cachePolicy: {enabled: true, mode: "PACK_FIRST", thresholdPercent: 75, emptyBoxSourceRef: "region:empty-boxes", packingMode: "MIXED_ITEM"},
+        }, resources);
+        const reopened = model.draftFromTask(saved);
+        return {missingEmptyBox, saved, reopened};
     })()""")
-    assert result == {"loadedEnabled": False, "savedEnabled": False}
+    assert result["missingEmptyBox"] == ["开启缓存区打包后请选择空盒位置"]
+    assert result["saved"]["detection"] == {
+        "coordinateRef": "region:drop-zone",
+        "pickupRadius": None,
+        "intervalSeconds": 5,
+    }
+    assert result["saved"]["cachePolicy"] == {
+        "enabled": True,
+        "mode": "PACK_FIRST",
+        "thresholdPercent": 75,
+        "emptyBoxSourceRef": "region:empty-boxes",
+        "packingMode": "MIXED_ITEM",
+    }
+    assert result["reopened"]["coordinateId"] == "region:drop-zone"
+    assert result["reopened"]["pickupRadius"] == ""
+    assert result["reopened"]["cachePolicy"] == {
+        "enabled": True,
+        "mode": "PACK_FIRST",
+        "thresholdPercent": 75,
+        "emptyBoxSourceRef": "region:empty-boxes",
+        "packingMode": "MIXED_ITEM",
+    }
 
 

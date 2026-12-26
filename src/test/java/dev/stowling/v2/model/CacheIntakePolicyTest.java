@@ -3,6 +3,7 @@ package dev.stowling.v2.model;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.google.gson.Gson;
 import dev.stowling.v2.config.ConfigValidator;
@@ -11,6 +12,14 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
 class CacheIntakePolicyTest {
+
+    @Test
+    void packingModeDefaultsToSameItemAndKeepsEmptyBoxSource() {
+        var policy = new CacheIntakePolicy(true, CacheIntakePolicy.Mode.PACK_FIRST, 80,
+                "region:" + UUID.randomUUID(), null);
+        assertEquals(CacheIntakePolicy.PackingMode.SAME_ITEM, policy.packingMode());
+        assertTrue(policy.emptyBoxSourceRef().startsWith("region:"));
+    }
     @Test
     void oldDefinitionsDisableExperimentalPackingAndEnabledPoliciesRoundTrip() {
         var definition = new AutoClassifyDefinition(UUID.randomUUID(), "Cache", false, true, true,
@@ -111,3 +120,6 @@ class CacheIntakePolicyTest {
                 () -> new CacheIntakePolicy(CacheIntakePolicy.Mode.PACK_FIRST, 101));
     }
 }
+
+
+

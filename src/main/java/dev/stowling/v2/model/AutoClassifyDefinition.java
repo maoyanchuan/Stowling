@@ -257,13 +257,22 @@ public record AutoClassifyDefinition(
                 collectionPriority, false);
     }
 
-    public static final int DEFAULT_PICKUP_RADIUS = 8;
+    public static final int DEFAULT_PICKUP_RADIUS = 4;
     public static final int MIN_PICKUP_RADIUS = 1;
     public static final int MAX_PICKUP_RADIUS = 64;
-    public static final int DEFAULT_DETECTION_INTERVAL_SECONDS = 1;
+    public static final int DEFAULT_DETECTION_INTERVAL_SECONDS = 5;
     public static final int MAX_DETECTION_INTERVAL_SECONDS = 60;
     public static final int DEFAULT_FOLLOW_UP_DELAY_SECONDS = 30;
     public static final int MAX_FOLLOW_UP_DELAY_SECONDS = 86_400;
+
+    public static boolean isPickupTask(TaskDefinition task) {
+        return task != null && task.steps().size() == 1
+                && task.steps().getFirst().kind() == TaskStepKind.ACTION
+                && dev.stowling.v2.config.ConfigValidator.DROPPED_ITEM_PICKUP
+                        .equals(task.steps().getFirst().moduleId())
+                && task.steps().getFirst().steps().isEmpty()
+                && task.steps().getFirst().otherwise().isEmpty();
+    }
 
     public AutoClassifyDefinition {
         detectionIntervalSeconds = detectionIntervalSeconds == null
@@ -336,7 +345,21 @@ public record AutoClassifyDefinition(
         }
         cachePolicy = cachePolicy == null ? CacheIntakePolicy.DEFAULT : cachePolicy;
         if (kind == Kind.PICKUP && cachePolicy.enabled()) {
-            cachePolicy = new CacheIntakePolicy(false, cachePolicy.mode(), cachePolicy.thresholdPercent());
+            String emptyBoxRef = cachePolicy.emptyBoxSourceRef();
+            if (emptyBoxRef == null || emptyBoxRef.isBlank()) {
+                // Keep legacy pickup saves without an empty-box source disabled on load.
+                cachePolicy = new CacheIntakePolicy(false, cachePolicy.mode(),
+                        cachePolicy.thresholdPercent(), null, cachePolicy.packingMode());
+            } else {
+                var parsed = ResourceReference.parse(emptyBoxRef);
+                if (parsed.type() != ResourceType.COORDINATE
+                        && parsed.type() != ResourceType.REGION
+                        && parsed.type() != ResourceType.WAREHOUSE) {
+                    throw new IllegalArgumentException("空盒位置必须引用点位、区域或储存区");
+                }
+                cachePolicy = new CacheIntakePolicy(true, cachePolicy.mode(),
+                        cachePolicy.thresholdPercent(), parsed.encode(), cachePolicy.packingMode());
+            }
         }
         cleanupPolicy = cleanupPolicy == null || cleanupPolicy.destinationRef() == null
                 ? (cleanupPolicy == null ? TaskCleanupPolicy.DEFAULT : cleanupPolicy)
@@ -351,11 +374,19 @@ public record AutoClassifyDefinition(
         }
         id = Objects.requireNonNull(id, "id");
         name = requireName(name);
-        detectionCoordinateRef = kind == Kind.CLASSIFICATION ? null : requireReference(
-                detectionCoordinateRef,
-                ResourceType.COORDINATE,
-                "detectionCoordinateRef"
-        );
+        if (kind == Kind.CLASSIFICATION) {
+            detectionCoordinateRef = null;
+        } else {
+            var detectionRef = ResourceReference.parse(detectionCoordinateRef);
+            if (detectionRef.type() != ResourceType.COORDINATE
+                    && detectionRef.type() != ResourceType.REGION) {
+                throw new IllegalArgumentException("掉落物检测位置必须引用坐标点或区域");
+            }
+            detectionCoordinateRef = detectionRef.encode();
+            if (detectionRef.type() == ResourceType.REGION) {
+                pickupRadius = null;
+            }
+        }
         if (pickupRadius != null && (pickupRadius < MIN_PICKUP_RADIUS
                 || pickupRadius > MAX_PICKUP_RADIUS)) {
             throw new IllegalArgumentException(

@@ -396,7 +396,9 @@ public final class V2ControlServiceImpl implements V2ControlService {
                     || (policy.overflowDestinationRefs() != null
                             && policy.overflowDestinationRefs().contains(ref))
                     || ref.equals(policy.overflowDestinationRef())
-                    || ref.equals(task.overflowDestinationRef());
+                    || ref.equals(task.overflowDestinationRef())
+                    || ref.equals(task.detectionCoordinateRef())
+                    || ref.equals(task.cachePolicy().emptyBoxSourceRef());
         }).map(AutoClassifyDefinition::name).toList();
     }
 
@@ -1252,8 +1254,44 @@ public final class V2ControlServiceImpl implements V2ControlService {
     ) {
         V2ConfigSnapshot current = configs.read();
         requireRevision(current, request.revision());
-        requireAutoClassify(current.config(), id);
-        throw unavailable();
+        AutoClassifyDefinition existing = requireAutoClassify(
+                current.config(),
+                id
+        );
+        if (existing.kind() != Kind.PICKUP || coordinator == null) {
+            throw unavailable();
+        }
+        AutoClassifyDefinition enabled = withEnabled(existing, true);
+        Set<UUID> oldTriggerIds = AutoClassifyTaskFactory.ownedTriggerIds(
+                List.of(existing)
+        );
+        List<TaskTriggerDefinition> triggers = new ArrayList<>(
+                current.config().triggers().stream()
+                        .filter(trigger -> !oldTriggerIds.contains(trigger.id()))
+                        .toList()
+        );
+        List<String> usedTriggerNames = triggers.stream()
+                .map(TaskTriggerDefinition::name)
+                .toList();
+        triggers.addAll(AutoClassifyTaskFactory.triggers(enabled, usedTriggerNames));
+        AppConfig updated = new AppConfig(
+                AppConfig.CURRENT_SCHEMA_VERSION,
+                current.config().coordinates(),
+                current.config().tasks(),
+                current.config().regions(),
+                current.config().categoryZones(),
+                triggers,
+                current.config().taskFolders(),
+                current.config().autoClassifyTasks().stream()
+                        .map(item -> item.id().equals(id) ? enabled : item)
+                        .toList(),
+                current.config().coordinateCatalog()
+        );
+        V2ConfigSnapshot saved = save(current.revision(), updated);
+        return new AutoClassifyTaskResponse(
+                saved.revision(),
+                autoView(enabled, saved.config())
+        );
     }
 
     @Override
@@ -1291,6 +1329,9 @@ public final class V2ControlServiceImpl implements V2ControlService {
                         current.config().coordinateCatalog()
         );
         V2ConfigSnapshot saved = save(current.revision(), updated);
+        if (coordinator != null) {
+            coordinator.cancelTask(id);
+        }
         return new AutoClassifyTaskResponse(
                 saved.revision(),
                 autoView(disabled, saved.config())
@@ -1704,7 +1745,9 @@ public final class V2ControlServiceImpl implements V2ControlService {
         V2ConfigSnapshot current = configs.read();
         var task = requireTask(current.config(), id);
         if (coordinator == null
-                || (!ContainerCacheRefresh.isManualTask(task) && !isMoveTask(task))) {
+                || (!ContainerCacheRefresh.isManualTask(task)
+                        && !isMoveTask(task)
+                        && !AutoClassifyDefinition.isPickupTask(task))) {
             throw unavailable();
         }
         return coordinator.submit(current.config(), task, priorityOverride);

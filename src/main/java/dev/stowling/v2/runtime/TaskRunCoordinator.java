@@ -1,11 +1,14 @@
 package dev.stowling.v2.runtime;
 
 import com.stowling.modules.scheduler.SchedulerTaskSnapshot;
+import dev.stowling.v2.config.ConfigValidator;
 import dev.stowling.v2.control.RunListResponse;
 import dev.stowling.v2.control.SyncVersionTracker;
 import dev.stowling.v2.model.AppConfig;
+import dev.stowling.v2.model.AutoClassifyDefinition;
 import dev.stowling.v2.model.AutoEatOptions;
 import dev.stowling.v2.model.ContainerCacheRefresh;
+import dev.stowling.v2.model.ResourceReference;
 import dev.stowling.v2.model.TaskDefinition;
 import dev.stowling.v2.model.TaskPriority;
 import dev.stowling.v2.model.TaskSchedule;
@@ -39,10 +42,16 @@ public final class TaskRunCoordinator {
     private final Map<UUID, TaskDefinition> scheduled = new LinkedHashMap<>();
     private final Map<TaskTriggerDefinition, Instant> foodChecks = new LinkedHashMap<>();
     private final Map<UUID, TaskDefinition> foodTasks = new LinkedHashMap<>();
+    private final Map<TaskTriggerDefinition, Instant> pickupChecks = new LinkedHashMap<>();
+    private final Map<UUID, TaskDefinition> pickupTasks = new LinkedHashMap<>();
+    private final Map<UUID, PendingFollowUp> pendingFollowUps = new LinkedHashMap<>();
     private final ArrayDeque<UUID> failedFoodTasks = new ArrayDeque<>();
     private volatile Consumer<UUID> onFoodTaskFailed = ignored -> { };
     private AppConfig config = AppConfig.empty();
     private long sequence;
+
+    private record PendingFollowUp(UUID targetTaskId, Instant triggerAt) {
+    }
 
     public void setOnFoodTaskFailed(Consumer<UUID> listener) {
         this.onFoodTaskFailed = Objects.requireNonNull(listener, "listener");
@@ -68,17 +77,22 @@ public final class TaskRunCoordinator {
         config = updated;
         scheduled.clear();
         foodTasks.clear();
+        pickupTasks.clear();
         for (var task : config.tasks()) {
             if (ContainerCacheRefresh.isManualTask(task)) {
                 scheduled.put(task.id(), task);
             } else if (AutoEatOptions.isRound(task.steps())) {
                 foodTasks.put(task.id(), task);
+            } else if (AutoClassifyDefinition.isPickupTask(task)) {
+                pickupTasks.put(task.id(), task);
             }
         }
         var previous = new LinkedHashMap<>(deadlines);
         var previousFood = new LinkedHashMap<>(foodChecks);
+        var previousPickup = new LinkedHashMap<>(pickupChecks);
         deadlines.clear();
         foodChecks.clear();
+        pickupChecks.clear();
         var current = now();
         for (var trigger : config.triggers()) {
             if (!trigger.enabled()) {
@@ -91,9 +105,19 @@ public final class TaskRunCoordinator {
                     && foodTasks.containsKey(trigger.targetTaskId())) {
                 var next = previousFood.get(trigger);
                 foodChecks.put(trigger, next == null ? current : next);
+            } else if (trigger.type() == TaskTriggerType.DROPPED_ITEMS
+                    && pickupTasks.containsKey(trigger.targetTaskId())) {
+                var next = previousPickup.get(trigger);
+                pickupChecks.put(trigger, next == null ? current : next);
             }
         }
-        if (!previous.equals(deadlines) || !previousFood.equals(foodChecks)) {
+        var enabledPickupIds = pickupChecks.keySet().stream()
+                .map(TaskTriggerDefinition::targetTaskId)
+                .collect(java.util.stream.Collectors.toSet());
+        pendingFollowUps.keySet().removeIf(sourceId -> !pickupTasks.containsKey(sourceId)
+                || !enabledPickupIds.contains(sourceId));
+        if (!previous.equals(deadlines) || !previousFood.equals(foodChecks)
+                || !previousPickup.equals(pickupChecks)) {
             changed();
         }
     }
@@ -161,6 +185,7 @@ public final class TaskRunCoordinator {
     }
 
     public synchronized void cancelTask(UUID taskId) {
+        pendingFollowUps.remove(taskId);
         for (var run : List.copyOf(active.values())) {
             if (run.taskId().equals(taskId)) {
                 cancel(run.runId(), false);
@@ -191,6 +216,7 @@ public final class TaskRunCoordinator {
 
     public synchronized void leaveWorld() {
         commands.clear();
+        pendingFollowUps.clear();
         for (var id : List.copyOf(active.keySet())) {
             stop(id, "已离开游戏世界");
         }
@@ -230,6 +256,45 @@ public final class TaskRunCoordinator {
                     var task = foodTasks.get(trigger.targetTaskId());
                     if (task != null && state(task.id()) == null) {
                         start(config, task, enqueue(task, trigger.priority()));
+                    }
+                }
+            }
+            if (inWorld.getAsBoolean() && !pickupChecks.isEmpty()) {
+                for (var entry : pickupChecks.entrySet()) {
+                    if (entry.getValue().isAfter(time)) {
+                        continue;
+                    }
+                    var trigger = entry.getKey();
+                    long intervalMillis = Math.max(1, trigger.intervalTicks()) * 50L;
+                    entry.setValue(time.plusMillis(intervalMillis));
+                    var task = pickupTasks.get(trigger.targetTaskId());
+                    if (task == null || state(task.id()) != null) {
+                        continue;
+                    }
+                    if (scheduler.hasDroppedItems(config, trigger)) {
+                        pendingFollowUps.remove(task.id());
+                        start(config, task, enqueue(task, trigger.priority()));
+                    }
+                }
+            }
+            if (inWorld.getAsBoolean() && !pendingFollowUps.isEmpty()) {
+                var dueSources = new ArrayList<UUID>();
+                for (var entry : pendingFollowUps.entrySet()) {
+                    if (!entry.getValue().triggerAt().isAfter(time)) {
+                        dueSources.add(entry.getKey());
+                    }
+                }
+                for (UUID sourceId : dueSources) {
+                    var followUp = pendingFollowUps.remove(sourceId);
+                    if (followUp == null) {
+                        continue;
+                    }
+                    var target = config.tasks().stream()
+                            .filter(task -> task.id().equals(followUp.targetTaskId()))
+                            .findFirst()
+                            .orElse(null);
+                    if (target != null && state(target.id()) == null) {
+                        start(config, target, enqueue(target, target.priority()));
                     }
                 }
             }
@@ -287,6 +352,9 @@ public final class TaskRunCoordinator {
             if (state == TaskRunState.FAILED && foodTasks.containsKey(run.taskId())) {
                 foodChecks.keySet().removeIf(trigger -> trigger.targetTaskId().equals(run.taskId()));
                 failedFoodTasks.add(run.taskId());
+            }
+            if (pickupTasks.containsKey(run.taskId())) {
+                onPickupFinished(run, state);
             }
         } else {
             active.put(run.runId(), run);
@@ -375,7 +443,62 @@ public final class TaskRunCoordinator {
                     busy ? TaskTriggerState.RUNNING : TaskTriggerState.IDLE,
                     detail, next));
         });
+        pickupChecks.forEach((trigger, next) -> {
+            var task = pickupTasks.get(trigger.targetTaskId());
+            boolean busy = state(task.id()) != null;
+            int seconds = Math.max(1, trigger.intervalTicks() / 20);
+            String detail = busy ? "正在拾取" : "监听中 · 每 " + seconds + " 秒检测";
+            if (!busy && pendingFollowUps.containsKey(task.id())) {
+                detail += " · 后续任务倒计时中";
+            }
+            triggers.add(new TaskTriggerSnapshot(trigger.id(), trigger.name(), trigger.type(),
+                    task.id(), task.name(), trigger.priority(),
+                    busy ? TaskTriggerState.RUNNING : TaskTriggerState.IDLE,
+                    detail, next));
+        });
         return new RunListResponse(runs, queue, triggers, List.copyOf(activity));
+    }
+
+    private void onPickupFinished(TaskRunSnapshot run, TaskRunState state) {
+        var now = now();
+        boolean allSkippedUnreachable = state == TaskRunState.SUCCEEDED
+                && run.completedSteps() == 0 && run.totalSteps() > 0;
+        long unreachableCooldownMillis = 15_000L;
+        for (var entry : pickupChecks.entrySet()) {
+            if (!entry.getKey().targetTaskId().equals(run.taskId())) {
+                continue;
+            }
+            long configuredCooldownMillis = Math.max(0, entry.getKey().cooldownTicks()) * 50L;
+            long delayMillis = allSkippedUnreachable
+                    ? Math.max(unreachableCooldownMillis, configuredCooldownMillis)
+                    : configuredCooldownMillis;
+            if (delayMillis > 0) {
+                Instant until = now.plusMillis(delayMillis);
+                if (entry.getValue().isBefore(until)) {
+                    entry.setValue(until);
+                }
+            }
+        }
+        if (state != TaskRunState.SUCCEEDED || allSkippedUnreachable) {
+            pendingFollowUps.remove(run.taskId());
+            return;
+        }
+        var task = pickupTasks.get(run.taskId());
+        if (task == null || task.steps().isEmpty()) {
+            return;
+        }
+        var params = task.steps().getFirst().parameters();
+        String followUpRef = params.get(ConfigValidator.TASK_REF);
+        if (followUpRef == null || followUpRef.isBlank()) {
+            return;
+        }
+        UUID targetTaskId = ResourceReference.parse(followUpRef).uuid();
+        int delaySeconds = 0;
+        String rawDelay = params.get(ConfigValidator.CREATE_DELAY_SECONDS);
+        if (rawDelay != null && !rawDelay.isBlank()) {
+            delaySeconds = Math.max(0, Integer.parseInt(rawDelay));
+        }
+        pendingFollowUps.put(run.taskId(), new PendingFollowUp(targetTaskId, now.plusSeconds(delaySeconds)));
     }
 
     public synchronized RunListResponse clearHistory() {

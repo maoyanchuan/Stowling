@@ -305,7 +305,8 @@ public final class ConfigStore {
                             "radius",
                             "disabled",
                             "requiredProtectedFood",
-                            "schedule"
+                            "schedule",
+                            "detectionRegionId"
                     ),
                     Set.of(
                             "id",
@@ -535,17 +536,28 @@ public final class ConfigStore {
     private static void requireCachePolicy(JsonElement value) {
         if (value == null || value.isJsonNull()) return;
         JsonObject policy = requireObject(value, "cachePolicy");
-        requireFields(policy, "cachePolicy", Set.of("enabled", "mode", "thresholdPercent"),
-                Set.of("mode", "thresholdPercent"));
+        requireFields(policy, "cachePolicy",
+                Set.of("enabled", "mode", "thresholdPercent", "emptyBoxSourceRef", "packingMode"),
+                Set.of("thresholdPercent"));
         JsonElement enabled = policy.get("enabled");
         if (enabled != null && (!enabled.isJsonPrimitive()
                 || !enabled.getAsJsonPrimitive().isBoolean())) {
             throw new V2ValidationException("cachePolicy.enabled 必须是布尔值");
         }
-        if (!policy.get("mode").isJsonPrimitive()
-                || !Set.of("PACK_FIRST", "CLASSIFY_FIRST")
-                        .contains(policy.get("mode").getAsString())) {
+        JsonElement mode = policy.get("mode");
+        if (mode != null && !mode.isJsonNull() && (!mode.isJsonPrimitive()
+                || !Set.of("PACK_FIRST", "CLASSIFY_FIRST").contains(mode.getAsString()))) {
             throw new V2ValidationException("cachePolicy.mode is invalid");
+        }
+        JsonElement packingMode = policy.get("packingMode");
+        if (packingMode != null && !packingMode.isJsonNull() && (!packingMode.isJsonPrimitive()
+                || !Set.of("SAME_ITEM", "MIXED_ITEM").contains(packingMode.getAsString()))) {
+            throw new V2ValidationException("cachePolicy.packingMode 无效");
+        }
+        JsonElement emptyBoxRef = policy.get("emptyBoxSourceRef");
+        if (emptyBoxRef != null && !emptyBoxRef.isJsonNull()
+                && (!emptyBoxRef.isJsonPrimitive() || !emptyBoxRef.getAsJsonPrimitive().isString())) {
+            throw new V2ValidationException("cachePolicy.emptyBoxSourceRef 必须是位置引用");
         }
         JsonElement percent = policy.get("thresholdPercent");
         if (!percent.isJsonPrimitive() || !percent.getAsJsonPrimitive().isNumber()

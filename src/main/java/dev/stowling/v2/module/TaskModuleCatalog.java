@@ -21,7 +21,7 @@ public final class TaskModuleCatalog {
             listener(
                     TaskTriggerType.DROPPED_ITEMS.name(),
                     "掉落物监听器",
-                    "监听坐标范围内的掉落物并按优先级创建目标任务。",
+                    "监听坐标点或区域范围内的掉落物并按优先级创建目标任务。",
                     List.of(
                             triggerTarget(),
                             triggerPriority(),
@@ -31,7 +31,13 @@ public final class TaskModuleCatalog {
                                     ConfigValidator.COORDINATE_ID,
                                     "检测坐标",
                                     "coordinate-reference",
-                                    true
+                                    false
+                            ),
+                            reference(
+                                    ConfigValidator.REGION_ID,
+                                    "检测区域",
+                                    "region-reference",
+                                    false
                             ),
                             text(ConfigValidator.ITEM_FILTER, "物品过滤", false)
                     )
@@ -137,11 +143,15 @@ public final class TaskModuleCatalog {
                     )
             ),
             action(ConfigValidator.DROPPED_ITEM_PICKUP, "掉落物拾取", "拾取掉落物并存入全部未锁定物品。",
-                    List.of(reference(ConfigValidator.AREA_REF, "检测点", "coordinate-reference", true),
+                    List.of(reference(ConfigValidator.AREA_REF, "检测位置", "area-reference", true),
                             reference(ConfigValidator.CACHE_LOCATION_REF, "存入位置", "area-reference", true),
                             integer(ConfigValidator.PICKUP_RADIUS, "拾取半径", false, 1, 64, null),
                             reference(ConfigValidator.TASK_REF, "后续任务", "task-reference", false),
-                            integer(ConfigValidator.CREATE_DELAY_SECONDS, "后续任务延时（秒）", false, 0, 86400, null))),
+                            integer(ConfigValidator.CREATE_DELAY_SECONDS, "后续任务延时（秒）", false, 0, 86400, null),
+                            booleanParameter(ConfigValidator.CACHE_PACKING_ENABLED, "开启缓存区打包", false),
+                            integer(ConfigValidator.CACHE_PACKING_THRESHOLD_PERCENT, "打包触发比例（%）", false, 1, 100, "80"),
+                            select(ConfigValidator.CACHE_PACKING_MODE, "打包方式", false, List.of("SAME_ITEM", "MIXED_ITEM"), "SAME_ITEM"),
+                            reference(ConfigValidator.EMPTY_BOX_SOURCE_REF, "空盒位置", "area-reference", false))),
             action(
                     ConfigValidator.COLLECT_DROPPED_ITEMS,
                     "收集掉落物",

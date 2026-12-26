@@ -2025,6 +2025,51 @@
                                                     </div>
                                                     <div class="classify-stage-panel" data-flow-panel="cache" hidden>
                                                         <div id="pickup-cache-slot"></div>
+                                                        <section id="pickup-cache-packing-section"
+                                                                 class="auto-config-section"
+                                                                 aria-labelledby="pickup-cache-packing-title">
+                                                            <div class="auto-phase-header">
+                                                                <span class="auto-phase-copy">
+                                                                    <strong id="pickup-cache-packing-title">缓存区打包</strong>
+                                                                    <small id="pickup-cache-packing-description">默认关闭 · 存到阈值自动打包腾空间</small>
+                                                                </span>
+                                                                <label class="auto-phase-switch"
+                                                                       for="pickup-cache-packing-enabled">
+                                                                    <span class="visually-hidden">启用缓存区打包</span>
+                                                                    <input id="pickup-cache-packing-enabled"
+                                                                           type="checkbox" role="switch">
+                                                                    <span class="auto-switch-track" aria-hidden="true"></span>
+                                                                </label>
+                                                            </div>
+                                                            <div id="pickup-cache-packing-body"
+                                                                 class="auto-phase-body" hidden>
+                                                                <div class="task-settings-inner">
+                                                                    <label class="move-field" for="pickup-packing-empty-box">
+                                                                        <span>空盒位置</span>
+                                                                        <select id="pickup-packing-empty-box"
+                                                                                data-resource-picker="true">
+                                                                            <option value="">请选择空盒位置</option>
+                                                                        </select>
+                                                                    </label>
+                                                                    <label class="move-field" for="pickup-packing-threshold">
+                                                                        <span>缓存区占满多少开始打包（%）</span>
+                                                                        <input id="pickup-packing-threshold"
+                                                                               type="number" min="1" max="100"
+                                                                               step="1" value="80">
+                                                                    </label>
+                                                                    <label class="move-field" for="pickup-packing-mode">
+                                                                        <span>打包方式</span>
+                                                                        <select id="pickup-packing-mode">
+                                                                            <option value="SAME_ITEM">同类物品打包（一盒一种）</option>
+                                                                            <option value="MIXED_ITEM">混杂物品打包（尽量装满）</option>
+                                                                        </select>
+                                                                    </label>
+                                                                    <p class="auto-config-note">
+                                                                        首次存货前会先核对缓存区基线，边拾取边按占用比例触发打包，降回阈值以下立刻继续拾取。
+                                                                    </p>
+                                                                </div>
+                                                            </div>
+                                                        </section>
                                                     </div>
                                                     <div class="classify-stage-panel" data-flow-panel="followUp" hidden>
                                                         <div id="pickup-followup-slot"></div>
@@ -2105,11 +2150,11 @@
                                                         <div class="auto-field-grid">
                                                             <label class="move-field"
                                                                    for="auto-detection-point">
-                                                                <span>掉落物检测点</span>
+                                                                <span>掉落物检测位置</span>
                                                                 <select id="auto-detection-point" data-resource-picker="true"
                                                                         required>
                                                                     <option value="">
-                                                                        请选择坐标点
+                                                                        请选择坐标点或区域
                                                                     </option>
                                                                 </select>
                                                             </label>
@@ -2122,7 +2167,7 @@
                                                                     <strong>拾取参数设置</strong>
                                                                     <span id="auto-pickup-params-description"
                                                                           class="settings-description">
-                                                                        半径跟随点位 · 每 1 秒检测
+                                                                        半径跟随点位（默认 4 格） · 每 5 秒检测
                                                                     </span>
                                                                 </span>
                                                                 <span class="settings-chevron"
@@ -2142,17 +2187,17 @@
                                                                            for="auto-pickup-radius">
                                                                         <span>检测与拾取半径（格）</span>
                                                                         <input id="auto-pickup-radius"
-                                                                               placeholder="跟随点位半径"
+                                                                               placeholder="跟随点位（默认 4 格）"
                                                                                type="number" min="1"
                                                                                max="64"
                                                                                step="1">
                                                                     </label>
                                                                     <label class="move-field"
                                                                            for="auto-detection-interval">
-                                                                        <span>掉落物检测间隔（秒）</span>
+                                                                        <span>后台监听检测间隔（秒）</span>
                                                                         <input id="auto-detection-interval"
                                                                                type="number" min="1"
-                                                                               max="60" step="1" value="1"
+                                                                               max="60" step="1" value="5"
                                                                                required>
                                                                     </label>
                                                                 </div>
@@ -2161,7 +2206,7 @@
                                                     </div>
                                                 </section>
 
-                                                <p id="pickup-queue-note" class="auto-config-note">拾取和存放期间不让位，清理完本轮掉落物后再执行其他任务。</p>
+                                                <p id="pickup-queue-note" class="auto-config-note">存完一趟东西、规划下一趟之前允许自动进食等高优先级任务插队让位。</p>
                                             </div>
                                         </section>
                                         <section class="auto-config-section"

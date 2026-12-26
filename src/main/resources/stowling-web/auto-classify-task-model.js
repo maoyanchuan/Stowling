@@ -2,8 +2,13 @@
     "use strict";
 
     const DEFAULT_CACHE_POLICY = Object.freeze({
-        enabled: false, mode: "PACK_FIRST", thresholdPercent: 80
+        enabled: false,
+        mode: "PACK_FIRST",
+        thresholdPercent: 80,
+        emptyBoxSourceRef: "",
+        packingMode: "SAME_ITEM"
     });
+    const PACKING_MODES = Object.freeze(["SAME_ITEM", "MIXED_ITEM"]);
     const COLLECTION_PRIORITIES = Object.freeze([
         "NORMAL",
         "URGENT"
@@ -96,7 +101,7 @@
             id: "",
             coordinateId: "",
             pickupRadius: "",
-            detectionIntervalSeconds: "1",
+            detectionIntervalSeconds: "5",
             cacheLocationRef: "",
             cachePolicy: {...DEFAULT_CACHE_POLICY},
             classificationAreas: [],
@@ -122,22 +127,42 @@
      * @param {object} item
      * @returns {object}
      */
+    function detectionRefValue(raw) {
+        const text = String(raw ?? "").trim();
+        if (!text) return "";
+        if (text.startsWith("coordinate:") || text.startsWith("region:")) return text;
+        return reference("coordinate", text);
+    }
+
+    function normalizeCachePolicy(raw) {
+        const policy = {...DEFAULT_CACHE_POLICY, ...(raw && typeof raw === "object" ? raw : {})};
+        return {
+            enabled: policy.enabled === true,
+            mode: policy.mode || "PACK_FIRST",
+            thresholdPercent: Number.isInteger(policy.thresholdPercent)
+                ? policy.thresholdPercent : Number(policy.thresholdPercent ?? 80),
+            emptyBoxSourceRef: String(policy.emptyBoxSourceRef || "").trim(),
+            packingMode: PACKING_MODES.includes(policy.packingMode)
+                ? policy.packingMode : "SAME_ITEM"
+        };
+    }
+
     function draftFromTask(item) {
         const detection = item?.detection && typeof item.detection === "object"
             ? item.detection
             : {};
+        const regionDetection = referencedId(detection.coordinateRef, "region");
+        const coordDetection = referencedId(detection.coordinateRef, "coordinate");
         return {
             id: String(item?.id ?? ""),
-            coordinateId: referencedId(detection.coordinateRef, "coordinate"),
-            detectionIntervalSeconds: String(detection.intervalSeconds ?? 1),
-            pickupRadius: detection.pickupRadius === undefined
+            coordinateId: regionDetection ? reference("region", regionDetection) : coordDetection,
+            detectionIntervalSeconds: String(detection.intervalSeconds ?? 5),
+            pickupRadius: regionDetection || detection.pickupRadius === undefined
                 || detection.pickupRadius === null
                 ? ""
                 : String(detection.pickupRadius),
             cacheLocationRef: String(item?.cacheLocationRef || ""),
-            cachePolicy: item?.kind === "PICKUP"
-                ? {...DEFAULT_CACHE_POLICY, enabled: false}
-                : {...DEFAULT_CACHE_POLICY, ...item?.cachePolicy},
+            cachePolicy: normalizeCachePolicy(item?.cachePolicy),
             classificationAreas: Array.isArray(item?.classificationAreas)
                 ? item.classificationAreas.map((area) => ({
                     categoryZoneId: referencedId(area?.categoryZoneRef, "folder")
@@ -221,29 +246,48 @@
     function validateDraft(draft, resources) {
         const errors = [];
         const policy = {...DEFAULT_CACHE_POLICY, ...draft?.cachePolicy};
+        const threshold = Number(policy.thresholdPercent);
         if (typeof policy.enabled !== "boolean") {
             errors.push("打包缓存开关需为布尔值");
         }
         if (!["PACK_FIRST", "CLASSIFY_FIRST"].includes(policy.mode)) {
             errors.push("请选择缓存打包优先或分类优先");
         }
-        if (!Number.isInteger(policy.thresholdPercent)
-            || policy.thresholdPercent < 1 || policy.thresholdPercent > 100) {
+        if (!Number.isInteger(threshold)
+            || threshold < 1 || threshold > 100) {
             errors.push("缓存容量阈值必须为 1 到 100 的整数百分比");
         }
+        if (draft?.kind === "PICKUP" && policy.enabled) {
+            if (!PACKING_MODES.includes(policy.packingMode || "SAME_ITEM")) {
+                errors.push("请选择有效的缓存区打包方式");
+            }
+            const emptyBoxRef = String(policy.emptyBoxSourceRef || "").trim();
+            if (!emptyBoxRef) {
+                errors.push("开启缓存区打包后请选择空盒位置");
+            } else if (!cacheLocations(resources).some(item => item.id === emptyBoxRef)) {
+                errors.push("所选空盒位置不存在，请重新选择");
+            }
+        }
         if (draft?.kind !== "CLASSIFICATION") {
-            if (!validSeconds(draft?.detectionIntervalSeconds ?? 1, 1, 60)) {
+            if (!validSeconds(draft?.detectionIntervalSeconds ?? 5, 1, 60)) {
                 errors.push("掉落物检测间隔需为 1 至 60 秒");
             }
-            const coordinateId = String(draft?.coordinateId ?? "").trim();
-            if (coordinateId === "") {
-                errors.push("请选择掉落物检测点");
-            } else if (!resourceExists(resources, "coordinates", coordinateId)) {
+            const rawDetection = String(draft?.coordinateId ?? "").trim();
+            const detectionRef = detectionRefValue(rawDetection);
+            const regionId = referencedId(detectionRef, "region");
+            const coordinateId = referencedId(detectionRef, "coordinate");
+            if (rawDetection === "") {
+                errors.push("请选择掉落物检测位置");
+            } else if (regionId) {
+                if (!resourceExists(resources, "regions", regionId)) {
+                    errors.push("所选掉落物检测区域不存在，请刷新后重试");
+                }
+            } else if (!coordinateId || !resourceExists(resources, "coordinates", coordinateId)) {
                 errors.push("所选掉落物检测点不存在，请刷新后重试");
             }
 
             const radius = String(draft?.pickupRadius ?? "").trim();
-            if (radius && parsedRadius(radius) === null) {
+            if (!regionId && radius && parsedRadius(radius) === null) {
                 errors.push("任务覆盖半径需为 1 到 64 格");
             }
         }
@@ -339,14 +383,27 @@
                 resumeMode: "RESTART"},
             collectionEnabled: draft.collectionEnabled,
             classificationEnabled: draft.classificationEnabled,
-            ...(draft.kind !== "CLASSIFICATION" ? {detection: {
-                coordinateRef: reference("coordinate", draft.coordinateId),
-                pickupRadius: parsedRadius(draft.pickupRadius),
-                intervalSeconds: Number(draft.detectionIntervalSeconds ?? 1)
-            }} : {}),
+            ...(draft.kind !== "CLASSIFICATION" ? (() => {
+                const detRef = detectionRefValue(draft.coordinateId);
+                const isRegion = detRef.startsWith("region:");
+                return {detection: {
+                    coordinateRef: detRef,
+                    pickupRadius: isRegion ? null : parsedRadius(draft.pickupRadius),
+                    intervalSeconds: Number(draft.detectionIntervalSeconds ?? 5)
+                }};
+            })() : {}),
             cacheLocationRef: draft.cacheLocationRef,
             cachePolicy: draft.kind === "PICKUP"
-                ? {...DEFAULT_CACHE_POLICY, enabled: false}
+                ? (() => {
+                    const p = normalizeCachePolicy(draft.cachePolicy);
+                    return {
+                        enabled: p.enabled,
+                        mode: "PACK_FIRST",
+                        thresholdPercent: p.thresholdPercent,
+                        emptyBoxSourceRef: p.enabled ? p.emptyBoxSourceRef : null,
+                        packingMode: p.packingMode
+                    };
+                })()
                 : {...DEFAULT_CACHE_POLICY, ...draft.cachePolicy},
             classificationAreas: draft.classificationAreas.filter(area => area.categoryZoneId)
                 .map((area) => ({
@@ -364,6 +421,20 @@
                 followUpDelaySeconds: validSeconds(draft.followUpDelaySeconds ?? 30, 0, 86400)
                     ? Number(draft.followUpDelaySeconds ?? 30) : 30} : {})
         };
+    }
+
+    /** @param {object} resources @returns {Array<{id: string, name: string}>} */
+    function detectionLocations(resources) {
+        return [
+            ...resourceList(resources, "coordinates").map(item => ({
+                id: reference("coordinate", item.id),
+                name: "点位 · " + item.name
+            })),
+            ...resourceList(resources, "regions").map(item => ({
+                id: reference("region", item.id),
+                name: "区域 · " + item.name
+            }))
+        ];
     }
 
     /** @param {object} resources @returns {Array<{id: string, name: string, storageEnabled?: boolean, storageMode?: string}>} */
@@ -513,6 +584,7 @@
         newDraft,
         payload,
         validateDraft,
+        detectionLocations,
         cacheLocations,
         robotWarehouseLocations,
         classificationAreasFromSelection,

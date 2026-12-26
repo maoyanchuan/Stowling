@@ -25,6 +25,8 @@ import dev.stowling.v2.model.AppConfig;
 import dev.stowling.v2.model.AutoEatOptions;
 import dev.stowling.v2.model.ContainerCacheRefresh;
 import dev.stowling.v2.model.TaskDefinition;
+import dev.stowling.v2.model.TaskTriggerDefinition;
+import dev.stowling.v2.model.TaskTriggerType;
 import dev.stowling.v2.runtime.TaskRunCoordinator;
 import dev.stowling.v2.runtime.TaskRunSnapshot;
 import dev.stowling.v2.runtime.TaskSchedulerPort;
@@ -39,6 +41,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import net.minecraft.client.Minecraft;
 import net.minecraft.resources.Identifier;
+import net.minecraft.world.entity.item.ItemEntity;
 
 public final class StowlingModuleRuntime implements AutoCloseable, TaskSchedulerPort {
     private final Minecraft minecraft;
@@ -75,6 +78,7 @@ public final class StowlingModuleRuntime implements AutoCloseable, TaskScheduler
         scheduler.register(CacheRefreshTask.factory());
         scheduler.register(AutoEatSchedulerTask.factory(minecraft, services, backpack));
         scheduler.register(MoveToCoordinateSchedulerTask.factory());
+        scheduler.register(DroppedItemPickupSchedulerTask.factory(minecraft, services));
     }
 
     public TaskRunCoordinator coordinator() {
@@ -226,6 +230,19 @@ public final class StowlingModuleRuntime implements AutoCloseable, TaskScheduler
                     CacheRefreshTask.TYPE, priority, resources, parameters,
                     PreemptionMode.INTERRUPT));
         }
+        if (DroppedItemPickupResolver.isPickupTask(task)) {
+            var parameters = DroppedItemPickupResolver.resolve(source, task, dimension);
+            var priority = switch (run.priority()) {
+                case BACKGROUND -> TaskPriority.LOW;
+                case NORMAL -> TaskPriority.NORMAL;
+                case URGENT -> TaskPriority.URGENT;
+            };
+            return scheduler.submit(new SchedulerTaskRequest(run.runId().toString(),
+                    DroppedItemPickupSchedulerTask.TYPE, priority,
+                    Set.of(TaskResource.MOVEMENT, TaskResource.SCAN, TaskResource.CONTAINER,
+                            TaskResource.INVENTORY, TaskResource.SHULKER, TaskResource.WAREHOUSE),
+                    parameters, PreemptionMode.INTERRUPT));
+        }
         if (MoveToCoordinateTargetResolver.isMoveTask(task)) {
             var parameters = MoveToCoordinateTargetResolver.resolve(source, task, dimension);
             var priority = switch (run.priority()) {
@@ -238,6 +255,19 @@ public final class StowlingModuleRuntime implements AutoCloseable, TaskScheduler
                     parameters, PreemptionMode.INTERRUPT));
         }
         throw new IllegalStateException("该任务类型暂未接入调度器");
+    }
+
+    @Override
+    public boolean hasDroppedItems(AppConfig config, TaskTriggerDefinition trigger) {
+        if (minecraft.level == null || minecraft.player == null || trigger.type() != TaskTriggerType.DROPPED_ITEMS) {
+            return false;
+        }
+        Identifier current = minecraft.level.dimension().identifier();
+        var area = DroppedItemPickupResolver.resolveDetectionArea(config, trigger, current);
+        if (area == null) return false;
+        return !minecraft.level.getEntitiesOfClass(ItemEntity.class, area.bounds(), entity ->
+                !entity.isRemoved() && entity.isAlive() && !entity.getItem().isEmpty()
+                        && area.intersects(entity.getBoundingBox())).isEmpty();
     }
 
     @Override

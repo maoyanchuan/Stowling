@@ -148,8 +148,19 @@ public final class AutoClassifyTaskFactory {
         var parameters = new LinkedHashMap<String, String>();
         parameters.put(ConfigValidator.AREA_REF, definition.detectionCoordinateRef());
         parameters.put(ConfigValidator.CACHE_LOCATION_REF, definition.cacheLocationRef());
-        if (definition.pickupRadius() != null) {
+        if (definition.detectionCoordinateRef() != null
+                && ResourceReference.parse(definition.detectionCoordinateRef()).type() == ResourceType.COORDINATE
+                && definition.pickupRadius() != null) {
             parameters.put(ConfigValidator.PICKUP_RADIUS, definition.pickupRadius().toString());
+        }
+        var policy = definition.cachePolicy();
+        if (policy.enabled()) {
+            parameters.put("cachePackingEnabled", "true");
+            parameters.put("cachePackingThresholdPercent", Integer.toString(policy.thresholdPercent()));
+            parameters.put("cachePackingMode", policy.packingMode().name());
+            if (policy.emptyBoxSourceRef() != null) {
+                parameters.put("emptyBoxSourceRef", policy.emptyBoxSourceRef());
+            }
         }
         addFollowUp(definition, parameters);
         return TaskStep.action(id, ConfigValidator.DROPPED_ITEM_PICKUP, parameters);
@@ -212,9 +223,10 @@ public final class AutoClassifyTaskFactory {
                     definition.name() + " 掉落监听",
                     names
             );
-            ResourceReference coordinate = ResourceReference.parse(
-                    definition.detectionCoordinateRef()
-            );
+            ResourceReference area = ResourceReference.parse(definition.detectionCoordinateRef());
+            UUID coordinateId = area.type() == ResourceType.COORDINATE ? area.uuid() : null;
+            UUID regionId = area.type() == ResourceType.REGION ? area.uuid() : null;
+            Integer radius = coordinateId == null ? null : definition.pickupRadius();
             triggers.add(
                     new TaskTriggerDefinition(
                             definition.collectionTriggerId(),
@@ -224,11 +236,15 @@ public final class AutoClassifyTaskFactory {
                             definition.collectionPriority(),
                             definition.detectionIntervalSeconds() * 20,
                             TRIGGER_COOLDOWN_TICKS,
-                            coordinate.uuid(),
+                            coordinateId,
                             null,
                             null,
                             null,
-                            definition.pickupRadius()
+                            radius,
+                            null,
+                            null,
+                            null,
+                            regionId
                     )
             );
         }

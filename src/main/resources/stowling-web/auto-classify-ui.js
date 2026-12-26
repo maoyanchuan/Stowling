@@ -135,7 +135,13 @@
         pickupDetectSlot: document.querySelector("#pickup-detect-slot"),
         pickupCacheSlot: document.querySelector("#pickup-cache-slot"),
         pickupFollowUpSlot: document.querySelector("#pickup-followup-slot"),
-        pickupCleanupSlot: document.querySelector("#pickup-cleanup-slot")
+        pickupCleanupSlot: document.querySelector("#pickup-cleanup-slot"),
+        pickupCachePackingEnabled: document.querySelector("#pickup-cache-packing-enabled"),
+        pickupCachePackingBody: document.querySelector("#pickup-cache-packing-body"),
+        pickupCachePackingDescription: document.querySelector("#pickup-cache-packing-description"),
+        pickupPackingEmptyBox: document.querySelector("#pickup-packing-empty-box"),
+        pickupPackingThreshold: document.querySelector("#pickup-packing-threshold"),
+        pickupPackingMode: document.querySelector("#pickup-packing-mode")
     };
     const CLASSIFY_FLOW_STEPS = [
         {row: 1, key: "source", idx: "01", name: "待分类物品", required: true, optional: false},
@@ -219,10 +225,12 @@
         const text = (reason || Auto.validateDraft(state.draft, state.resources)[0] || "").split("；")[0];
         const classification = state.draft.kind === "CLASSIFICATION";
         const located = page.locate(text, [
-            [/检测间隔/, "auto-detection-interval"], [/检测点|拾取点/, "auto-detection-point"],
+            [/检测间隔/, "auto-detection-interval"], [/检测位置|检测点|检测区域|拾取点/, "auto-detection-point"],
             [/半径/, "auto-pickup-radius"], [/倒计时|延时/, "auto-follow-up-delay"],
             [/后续任务/, "auto-follow-up-task"],
             [/中断存放位置/, "classify-cleanup-destination"],
+            [/空盒位置/, "pickup-packing-empty-box"],
+            [/缓存容量阈值|缓存区打包方式/, "pickup-packing-threshold"],
             [/空盒保留/, classification ? "classify-empty-cache-limit" : "auto-empty-cache-limit"],
             [/空盒仓库/, classification ? "classify-empty-box-warehouse" : "auto-empty-warehouse-location"],
             [/机器人仓库/, "robot-warehouse-location"],
@@ -613,15 +621,35 @@
         if (elements.sourceBoxPreprocessing) {
             elements.sourceBoxPreprocessing.checked = draft.sourceBoxPreprocessingEnabled === true;
         }
-        populateSelect(elements.point, state.resources.coordinates, draft.coordinateId,
-            "请选择坐标页面的检测点");
-        Picker.group(elements.point, "coordinate");
+        const detectionPlaces = Auto.detectionLocations(state.resources);
+        const currentDetection = draft.coordinateId
+            ? (draft.coordinateId.startsWith("coordinate:") || draft.coordinateId.startsWith("region:")
+                ? draft.coordinateId : "coordinate:" + draft.coordinateId)
+            : "";
+        populateSelect(elements.point, detectionPlaces, currentDetection,
+            "请选择坐标点或区域");
+        Picker.group(elements.point, undefined, "coordinate-points", false);
         const cachePlaces = Auto.cacheLocations(state.resources);
         populateSelect(elements.cache, cachePlaces,
             draft.cacheLocationRef,
             draft.kind === "CLASSIFICATION" ? "请选择物品来源" : "请选择缓存位置",
             {showStorageMode: draft.kind !== "CLASSIFICATION"});
         Picker.group(elements.cache, undefined, "coordinate-points", draft.kind !== "CLASSIFICATION");
+        if (elements.pickupPackingEmptyBox) {
+            const packPolicy = draft.cachePolicy || {};
+            populateSelect(elements.pickupPackingEmptyBox, cachePlaces,
+                packPolicy.emptyBoxSourceRef || "", "请选择空盒位置");
+            Picker.group(elements.pickupPackingEmptyBox, undefined, "coordinate-points", false);
+        }
+        if (elements.pickupCachePackingEnabled) {
+            elements.pickupCachePackingEnabled.checked = draft.cachePolicy?.enabled === true;
+        }
+        if (elements.pickupPackingThreshold) {
+            elements.pickupPackingThreshold.value = String(draft.cachePolicy?.thresholdPercent ?? 80);
+        }
+        if (elements.pickupPackingMode) {
+            elements.pickupPackingMode.value = draft.cachePolicy?.packingMode || "SAME_ITEM";
+        }
         populateSelect(elements.warehouse, Auto.robotWarehouseLocations(state.resources),
             draft.overflowDestinationRef, "请选择机器人仓库区域");
         Picker.group(elements.warehouse, undefined, "regions", false);
@@ -694,8 +722,23 @@
 
     /** @returns {void} */
     function syncRadiusHint() {
-        const point = state.resources.coordinates.find(item => item.id === elements.point.value);
-        elements.radius.placeholder = "跟随点位（" + (point?.radius ?? 8) + " 格）";
+        const raw = String(elements.point.value || "");
+        const isRegion = raw.startsWith("region:");
+        const radiusRow = elements.radius?.closest?.(".move-field");
+        if (radiusRow) {
+            radiusRow.hidden = isRegion;
+        }
+        if (elements.radius) {
+            elements.radius.disabled = isRegion;
+        }
+        if (isRegion) {
+            elements.radius.placeholder = "整个区域范围拾取";
+            return;
+        }
+        const coordId = raw.startsWith("coordinate:") ? raw.slice("coordinate:".length) : raw;
+        const point = state.resources.coordinates.find(item => item.id === coordId);
+        const fallback = point?.radius && point.radius > 0 ? point.radius : 4;
+        elements.radius.placeholder = "跟随点位（" + fallback + " 格）";
     }
 
     /** @returns {void} */
@@ -752,13 +795,25 @@
             };
             return;
         }
+        const rawPoint = elements.point.value;
+        const normalizedDetection = rawPoint.startsWith("coordinate:")
+            ? rawPoint.slice("coordinate:".length) : rawPoint;
+        const packingEnabled = kind === "PICKUP" && elements.pickupCachePackingEnabled?.checked === true;
+        const thresholdRaw = String(elements.pickupPackingThreshold?.value ?? "80").trim();
+        const thresholdNum = /^\d+$/.test(thresholdRaw) ? Number(thresholdRaw) : Number.NaN;
         state.draft = {
             ...state.draft,
-            coordinateId: elements.point.value,
-            pickupRadius: elements.radius.value,
+            coordinateId: normalizedDetection,
+            pickupRadius: rawPoint.startsWith("region:") ? "" : elements.radius.value,
             detectionIntervalSeconds: elements.detectionInterval.value,
             cacheLocationRef: elements.cache.value,
-            cachePolicy: {
+            cachePolicy: kind === "PICKUP" ? {
+                enabled: packingEnabled,
+                mode: "PACK_FIRST",
+                thresholdPercent: thresholdNum,
+                emptyBoxSourceRef: elements.pickupPackingEmptyBox?.value || "",
+                packingMode: elements.pickupPackingMode?.value || "SAME_ITEM"
+            } : {
                 enabled: false,
                 mode: "PACK_FIRST",
                 thresholdPercent: 80
@@ -1397,12 +1452,39 @@
         const boxHost = document.querySelector("#auto-empty-box-settings");
         if (boxHost) boxHost.hidden = true;
         if (elements.pickupParamsDescription) {
+            const isRegion = String(elements.point.value || "").startsWith("region:");
             const radiusValue = String(elements.radius.value || "").trim();
-            const radiusText = radiusValue
-                ? `半径 ${radiusValue} 格`
+            const radiusText = isRegion ? "整个区域"
+                : radiusValue ? `半径 ${radiusValue} 格`
                 : `半径 ${elements.radius.placeholder || "跟随点位"}`;
-            const intervalValue = String(elements.detectionInterval.value || "1").trim() || "1";
+            const intervalValue = String(elements.detectionInterval.value || "5").trim() || "5";
             elements.pickupParamsDescription.textContent = `${radiusText} · 每 ${intervalValue} 秒检测`;
+        }
+        if (elements.pickupCachePackingBody) {
+            const packingOn = pickup && elements.pickupCachePackingEnabled?.checked === true;
+            elements.pickupCachePackingBody.hidden = !packingOn;
+            elements.pickupCachePackingBody.inert = !packingOn;
+            if (elements.pickupPackingEmptyBox) {
+                elements.pickupPackingEmptyBox.disabled = !packingOn || disabled || !editAllowed;
+            }
+            if (elements.pickupPackingThreshold) {
+                elements.pickupPackingThreshold.disabled = !packingOn || disabled || !editAllowed;
+            }
+            if (elements.pickupPackingMode) {
+                elements.pickupPackingMode.disabled = !packingOn || disabled || !editAllowed;
+            }
+            if (elements.pickupCachePackingDescription) {
+                if (!packingOn) {
+                    elements.pickupCachePackingDescription.textContent = "默认关闭 · 存到阈值自动打包腾空间";
+                } else {
+                    const thresholdText = String(elements.pickupPackingThreshold?.value || "80").trim();
+                    const modeText = elements.pickupPackingMode?.value === "MIXED_ITEM" ? "混杂打包" : "同类打包";
+                    const emptyName = selectedLabel(elements.pickupPackingEmptyBox);
+                    elements.pickupCachePackingDescription.textContent = emptyName
+                        ? `满 ${thresholdText}% ${modeText} · 空盒 ${emptyName}`
+                        : `满 ${thresholdText}% ${modeText} · 请选空盒位置`;
+                }
+            }
         }
         elements.yieldMode.closest(".move-field").hidden = !classification;
         document.querySelector("#pickup-queue-note").hidden = !pickup;
@@ -1422,12 +1504,21 @@
             packingEnabled: false, classification: false});
         if (pickup && pickupFlow) {
             const pointName = selectedLabel(elements.point);
-            const intervalRaw = String(elements.detectionInterval?.value ?? "1").trim();
+            const isRegion = String(elements.point?.value || "").startsWith("region:");
+            const intervalRaw = String(elements.detectionInterval?.value ?? "5").trim();
             const intervalValid = elements.detectionInterval?.validity?.valid !== false && intervalRaw !== "";
             const radiusRaw = String(elements.radius?.value ?? "").trim();
-            const radiusValid = !radiusRaw || elements.radius?.validity?.valid !== false;
+            const radiusValid = isRegion || !radiusRaw || elements.radius?.validity?.valid !== false;
             const detectMissing = !pointName || !intervalValid || !radiusValid;
             const cacheName = selectedLabel(elements.cache);
+            const packingOn = Boolean(elements.pickupCachePackingEnabled?.checked);
+            const packingEmptyName = selectedLabel(elements.pickupPackingEmptyBox);
+            const packingThresholdRaw = String(elements.pickupPackingThreshold?.value ?? "80").trim();
+            const packingThresholdValid = /^\d+$/.test(packingThresholdRaw)
+                && Number(packingThresholdRaw) >= 1 && Number(packingThresholdRaw) <= 100;
+            const packingMissing = packingOn && (!packingEmptyName || !packingThresholdValid);
+            const packingModeText = elements.pickupPackingMode?.value === "MIXED_ITEM" ? "混杂打包" : "同类打包";
+            const cacheMissing = !cacheName || packingMissing;
             const followUpOn = Boolean(elements.followUpEnabled?.checked);
             const followUpName = selectedLabel(elements.followUp);
             const followUpDelay = String(elements.followUpDelay?.value ?? "30").trim() || "0";
@@ -1445,16 +1536,19 @@
                     state: detectMissing ? "missing" : "active",
                     tag: detectMissing ? "待填" : "必选",
                     tagClass: detectMissing ? "is-miss" : "is-req",
-                    val: !pointName ? "请选择检测点"
+                    val: !pointName ? "请选择检测位置"
                         : !intervalValid || !radiusValid ? "请检查拾取参数"
                         : `${pointName} · 每 ${intervalRaw} 秒`
                 },
                 {
                     key: "cache", idx: "02", name: "存入缓存",
-                    state: cacheName ? "active" : "missing",
-                    tag: cacheName ? "必选" : "待填",
-                    tagClass: cacheName ? "is-req" : "is-miss",
-                    val: cacheName || "请选择缓存位置"
+                    state: cacheMissing ? "missing" : "active",
+                    tag: cacheMissing ? "待填" : "必选",
+                    tagClass: cacheMissing ? "is-miss" : "is-req",
+                    val: !cacheName ? "请选择缓存位置"
+                        : packingMissing ? "请补全缓存打包设置"
+                        : packingOn ? `${cacheName} · 满 ${packingThresholdRaw}% ${packingModeText}`
+                        : cacheName
                 },
                 {
                     key: "followUp", idx: "03", name: "后续任务", optional: true,
@@ -1472,7 +1566,7 @@
                     state: cleanupCustom ? "active" : "default",
                     tag: cleanupCustom ? "生效" : "默认",
                     tagClass: cleanupCustom ? "is-req" : "is-skip",
-                    val: cleanupCustom ? cleanupParts.join(" · ") : "使用缓存位置 · 不让位",
+                    val: cleanupCustom ? cleanupParts.join(" · ") : "使用缓存位置 · 存完可让位",
                     canReset: cleanupCustom,
                     resetLabel: "恢复默认",
                     dashedIncoming: true

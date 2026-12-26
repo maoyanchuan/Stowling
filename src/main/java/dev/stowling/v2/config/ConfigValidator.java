@@ -124,6 +124,10 @@ public final class ConfigValidator {
     public static final String PICKUP_RADIUS = "pickupRadius";
     public static final String DEFAULT_PICKUP_RADIUS = "defaultPickupRadius";
     public static final String CACHE_LOCATION_REF = "cacheLocationRef";
+    public static final String CACHE_PACKING_ENABLED = "cachePackingEnabled";
+    public static final String CACHE_PACKING_THRESHOLD_PERCENT = "cachePackingThresholdPercent";
+    public static final String CACHE_PACKING_MODE = "cachePackingMode";
+    public static final String EMPTY_BOX_SOURCE_REF = "emptyBoxSourceRef";
     public static final String RETRY_ON_FAILURE = "retryOnFailure";
     public static final String CACHE_RETURN = "cacheReturn";
     public static final String SCAN_CONTENTS = "scanContents";
@@ -319,10 +323,21 @@ public final class ConfigValidator {
                 );
             }
             if (definition.detectionCoordinateRef() != null) {
-                var coordinate = ResourceReference.parse(definition.detectionCoordinateRef());
-                if (!coordinates.containsKey(coordinate.uuid())) {
-                    throw new V2ValidationException("掉落物检测点不存在");
+                var detection = ResourceReference.parse(definition.detectionCoordinateRef());
+                boolean exists = detection.type() == ResourceType.COORDINATE
+                        ? coordinates.containsKey(detection.uuid())
+                        : detection.type() == ResourceType.REGION
+                                && regions.containsKey(detection.uuid());
+                if (!exists) {
+                    throw new V2ValidationException("掉落物检测位置不存在");
                 }
+            }
+            if (definition.kind() == Kind.PICKUP && definition.cachePolicy().enabled()) {
+                String emptyBoxRef = definition.cachePolicy().emptyBoxSourceRef();
+                if (emptyBoxRef == null || emptyBoxRef.isBlank()) {
+                    throw new V2ValidationException("开启缓存区打包后必须选择空盒位置");
+                }
+                requireSpatialReference(emptyBoxRef, coordinates, regions);
             }
             if (definition.followUpTaskRef() != null) {
                 UUID target = ResourceReference.parse(definition.followUpTaskRef()).uuid();
@@ -523,6 +538,7 @@ public final class ConfigValidator {
             requireWarehouseReference(task.cacheLocationRef(), warehouses);
             requireWarehouseReference(task.overflowDestinationRef(), warehouses);
             requireWarehouseReference(task.cleanupPolicy().destinationRef(), warehouses);
+            requireWarehouseReference(task.cachePolicy().emptyBoxSourceRef(), warehouses);
         }
     }
 
@@ -536,6 +552,7 @@ public final class ConfigValidator {
             }
             requireWarehouseReference(step.parameters().get(CACHE_LOCATION_REF), warehouses);
             requireWarehouseReference(step.parameters().get(TARGET_REF), warehouses);
+            requireWarehouseReference(step.parameters().get(EMPTY_BOX_SOURCE_REF), warehouses);
             requireStepResources(step.steps(), warehouses, folders);
             requireStepResources(step.otherwise(), warehouses, folders);
         }
@@ -659,6 +676,13 @@ public final class ConfigValidator {
                 throw new V2ValidationException(
                         "trigger coordinate does not exist: "
                                 + trigger.coordinateId()
+                );
+            }
+            if (trigger.detectionRegionId() != null
+                    && !regions.containsKey(trigger.detectionRegionId())) {
+                throw new V2ValidationException(
+                        "trigger detection region does not exist: "
+                                + trigger.detectionRegionId()
                 );
             }
             if (trigger.cacheRegionId() != null
@@ -1059,14 +1083,35 @@ public final class ConfigValidator {
             }
             case DROPPED_ITEM_PICKUP -> {
                 requireParameters(step, Set.of(AREA_REF, CACHE_LOCATION_REF, PICKUP_RADIUS, TASK_REF,
-                        CREATE_DELAY_SECONDS), Set.of(AREA_REF, CACHE_LOCATION_REF));
+                        CREATE_DELAY_SECONDS, CACHE_PACKING_ENABLED, CACHE_PACKING_THRESHOLD_PERCENT,
+                        CACHE_PACKING_MODE, EMPTY_BOX_SOURCE_REF), Set.of(AREA_REF, CACHE_LOCATION_REF));
                 var area = ResourceReference.parse(step.parameters().get(AREA_REF));
-                if (area.type() != ResourceType.COORDINATE || !coordinates.containsKey(area.uuid())) {
-                    throw new V2ValidationException("掉落物检测点不存在");
+                boolean areaExists = area.type() == ResourceType.COORDINATE
+                        ? coordinates.containsKey(area.uuid())
+                        : area.type() == ResourceType.REGION && regions.containsKey(area.uuid());
+                if (!areaExists) {
+                    throw new V2ValidationException("掉落物检测位置不存在");
                 }
                 requireSpatialReference(step.parameters().get(CACHE_LOCATION_REF), coordinates, regions);
                 requireOptionalInteger(step, PICKUP_RADIUS, 1, 64);
                 requireOptionalInteger(step, CREATE_DELAY_SECONDS, 0, 86400);
+                requireOptionalBoolean(step, CACHE_PACKING_ENABLED);
+                requireOptionalInteger(step, CACHE_PACKING_THRESHOLD_PERCENT, 1, 100);
+                if (step.parameters().containsKey(CACHE_PACKING_MODE)) {
+                    try {
+                        dev.stowling.v2.model.CacheIntakePolicy.PackingMode.valueOf(
+                                step.parameters().get(CACHE_PACKING_MODE));
+                    } catch (IllegalArgumentException error) {
+                        throw new V2ValidationException("缓存区打包方式无效");
+                    }
+                }
+                if (step.parameters().containsKey(EMPTY_BOX_SOURCE_REF)) {
+                    requireSpatialReference(step.parameters().get(EMPTY_BOX_SOURCE_REF), coordinates, regions);
+                }
+                if (Boolean.parseBoolean(step.parameters().get(CACHE_PACKING_ENABLED))
+                        && !step.parameters().containsKey(EMPTY_BOX_SOURCE_REF)) {
+                    throw new V2ValidationException("开启缓存区打包后必须选择空盒位置");
+                }
                 if (step.parameters().containsKey(TASK_REF)) {
                     var next = requireReference(step, TASK_REF, ResourceType.TASK);
                     if (!taskIds.isEmpty() && !taskIds.contains(next.uuid())) {

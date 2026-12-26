@@ -12,7 +12,7 @@ class PickupTaskSettingsTest {
     @Test
     void defaultsWaitThirtySecondsAndDetectionUsesTheConfiguredInterval() {
         var defaults = definition(null, null);
-        assertEquals(1, defaults.detectionIntervalSeconds());
+        assertEquals(5, defaults.detectionIntervalSeconds());
         assertEquals(30, defaults.followUpDelaySeconds());
         assertEquals("30", AutoClassifyTaskFactory.tasks(defaults, List.of()).getFirst()
                 .steps().getLast().parameters().get(ConfigValidator.CREATE_DELAY_SECONDS));

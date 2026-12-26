@@ -279,6 +279,24 @@ class TaskRunCoordinatorTest {
     }
 
     @Test
+    void droppedItemListenerTriggersPickupTaskAtConfiguredInterval() {
+        var pickupId = UUID.randomUUID();
+        var coordinateId = UUID.randomUUID();
+        var pickup = new TaskDefinition(pickupId, "??", TaskPriority.NORMAL, false,
+                List.of(TaskStep.action(UUID.randomUUID(), dev.stowling.v2.config.ConfigValidator.DROPPED_ITEM_PICKUP,
+                        Map.of("areaRef", "coordinate:" + coordinateId,
+                                "cacheLocationRef", "coordinate:" + coordinateId))));
+        var trigger = TaskTriggerDefinition.droppedItems(UUID.randomUUID(), "????", pickupId,
+                TaskPriority.NORMAL, 100, 100, coordinateId, null);
+        var config = new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION, List.of(), List.of(pickup),
+                List.of(), List.of(), List.of(trigger), List.of(), List.of());
+        scheduler.droppedItems = true;
+        runs.configure(config);
+        runs.tick();
+        assertEquals(1, scheduler.submitted);
+    }
+
+    @Test
     void failedAutoEatDisablesListenerAndStopsRepeatingLogs() {
         var eatId = UUID.randomUUID();
         var eatTask = new TaskDefinition(eatId, "自动进食", TaskPriority.URGENT, false,
@@ -319,6 +337,7 @@ class TaskRunCoordinatorTest {
         private int ticks;
         private UUID current;
         private OptionalInt foodLevel = OptionalInt.empty();
+        private boolean droppedItems;
         private SchedulerTaskStatus status = SchedulerTaskStatus.RUNNING;
         private TaskProgress progress = new TaskProgress("刷新", 2, 3, null);
         private String reason;
@@ -326,6 +345,11 @@ class TaskRunCoordinatorTest {
         @Override
         public OptionalInt playerFoodLevel() {
             return foodLevel;
+        }
+
+        @Override
+        public boolean hasDroppedItems(AppConfig config, TaskTriggerDefinition trigger) {
+            return droppedItems;
         }
 
         @Override

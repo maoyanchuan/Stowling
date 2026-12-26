@@ -25,6 +25,7 @@ final class AutoEatEditorScreen extends MenuScreen {
     private String refillCountText;
     private String refillRef;
     private boolean special;
+    private boolean stopWhenFull;
     private TaskPriority priority;
     private Component feedback;
     private boolean feedbackError;
@@ -45,6 +46,7 @@ final class AutoEatEditorScreen extends MenuScreen {
             this.refillCountText = "64";
             this.refillRef = "";
             this.special = true;
+            this.stopWhenFull = true;
             this.priority = TaskPriority.URGENT;
         } else {
             var s = editing.settings();
@@ -62,6 +64,7 @@ final class AutoEatEditorScreen extends MenuScreen {
                 this.refillRef = "";
             }
             this.special = !Boolean.FALSE.equals(s.special());
+            this.stopWhenFull = !Boolean.FALSE.equals(s.stopWhenFull());
             this.priority = s.priority() == null ? TaskPriority.URGENT : s.priority();
         }
     }
@@ -92,6 +95,13 @@ final class AutoEatEditorScreen extends MenuScreen {
             autoRefill = v;
             rebuildWidgets();
         });
+        y += ROW + 2;
+
+        addButton(Component.literal("停止方式: " + (stopWhenFull ? "吃饱停" : "吃一口就停")),
+                fx, y, fw, () -> {
+                    stopWhenFull = !stopWhenFull;
+                    rebuildWidgets();
+                });
         y += ROW + 4;
 
         if (autoRefill) {
@@ -143,7 +153,7 @@ final class AutoEatEditorScreen extends MenuScreen {
         boolean enabled = editing != null && editing.settings().enabled();
         var settings = new AutoEatTask.Settings(
                 trimmed, foodItemId, coordId, threshold, interval, enabled,
-                priority, autoRefill, refillCount, zoneId, special);
+                priority, autoRefill, refillCount, zoneId, special, null, stopWhenFull);
         UUID id = editing == null ? null : editing.id();
         feedback = label("saving");
         feedbackError = false;
@@ -173,6 +183,8 @@ final class AutoEatEditorScreen extends MenuScreen {
         graphics.text(font, Component.literal("阈值 / 间隔"), left, ry, 0xFFDDDDDD);
         ry += ROW + 2;
         graphics.text(font, Component.literal("插队 / 补给"), left, ry, 0xFFDDDDDD);
+        ry += ROW + 2;
+        graphics.text(font, Component.literal("停止方式"), left, ry, 0xFFDDDDDD);
         if (autoRefill) {
             ry += ROW + 4;
             graphics.text(font, Component.literal("补给数量/点"), left, ry, 0xFFDDDDDD);

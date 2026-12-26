@@ -74,6 +74,13 @@ public final class V2ControlServiceImpl implements V2ControlService {
     private final dev.stowling.v2.scan.CategoryScanDiagnosticLog scanDiagnostics;
     private Function<Boolean, WarehouseInventory> warehouse;
     private Function<CategoryScanRequest, dev.stowling.v2.scan.CategoryScanResult> categoryScanner;
+    private Supplier<PlayerInventoryResponse> backpackReader;
+    private BackpackLocker backpackLocker;
+
+    @FunctionalInterface
+    public interface BackpackLocker {
+        PlayerInventoryResponse setLocked(String revision, int slotIndex, boolean locked);
+    }
 
     private static IllegalStateException unavailable() {
         return new IllegalStateException("任务尚未接入，暂时无法启动");
@@ -197,6 +204,11 @@ public final class V2ControlServiceImpl implements V2ControlService {
         categoryScanner = Objects.requireNonNull(scanner);
     }
 
+    public void setBackpack(Supplier<PlayerInventoryResponse> reader, BackpackLocker locker) {
+        backpackReader = Objects.requireNonNull(reader);
+        backpackLocker = Objects.requireNonNull(locker);
+    }
+
     @Override
     public dev.stowling.inventory.WarehouseInventory warehouseInventory() {
         return warehouseInventory(false);
@@ -270,6 +282,9 @@ public final class V2ControlServiceImpl implements V2ControlService {
 
     @Override
     public PlayerInventoryResponse playerInventory() {
+        if (backpackReader != null) {
+            return backpackReader.get();
+        }
         return new PlayerInventoryResponse("", false, false, false,
                 List.of(), List.of(), Set.of(), Map.of());
     }
@@ -277,6 +292,9 @@ public final class V2ControlServiceImpl implements V2ControlService {
     @Override
     public PlayerInventoryResponse setPlayerInventoryLocked(String revision, int slotIndex,
             boolean locked) {
+        if (backpackLocker != null) {
+            return backpackLocker.setLocked(revision, slotIndex, locked);
+        }
         throw new IllegalStateException("背包模块尚未接入，暂时无法更改锁定");
     }
 
@@ -973,10 +991,7 @@ public final class V2ControlServiceImpl implements V2ControlService {
     ) {
         V2ConfigSnapshot current = configs.read();
         requireRevision(current, request.revision());
-        if (enabled) {
-            throw unavailable();
-        }
-        if (!requireAutoEat(current, id).settings().enabled()) {
+        if (requireAutoEat(current, id).settings().enabled() == enabled) {
             return autoEatResponse(current, id);
         }
         AppConfig config = current.config();
@@ -989,6 +1004,9 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 config.tasks(), config.regions(), config.categoryZones(), triggers,
                 config.taskFolders(), config.autoClassifyTasks(), config.coordinateCatalog());
         V2ConfigSnapshot saved = save(current.revision(), updated);
+        if (!enabled && coordinator != null) {
+            coordinator.cancelTask(id);
+        }
         return autoEatResponse(saved, id);
     }
 

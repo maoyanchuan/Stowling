@@ -199,6 +199,8 @@
                 && String(intervalEl?.value ?? "").trim() !== "";
             const foodId = selectedFood();
             const foodLabel = foodId ? (foods.get(foodId) || foodId.replace(/^minecraft:/, "")) : "";
+            const stopWhenFullEl = $("auto-eat-stop-when-full");
+            const stopModeLabel = stopWhenFullEl?.value === "false" ? "吃一口停" : "吃饱停";
             const refillOn = source.checked;
             const activeLocSelect = sourceKind.value === "zone" ? zone
                 : sourceKind.value === "range" ? range : coordinate;
@@ -226,7 +228,7 @@
                     state: foodId ? "active" : "missing",
                     tag: foodId ? "必选" : "待填",
                     tagClass: foodId ? "is-req" : "is-miss",
-                    val: foodLabel || "请选择食物"
+                    val: foodLabel ? `${foodLabel} · ${stopModeLabel}` : "请选择食物"
                 },
                 {
                     key: "refill", idx: "03", name: "自动补给", optional: true,
@@ -551,6 +553,9 @@
         void loadFoods();
         $("auto-eat-threshold").value = settings?.foodLevelThreshold ?? 18;
         $("auto-eat-interval").value = settings?.intervalSeconds ?? 60;
+        if ($("auto-eat-stop-when-full")) {
+            $("auto-eat-stop-when-full").value = String(settings?.stopWhenFull !== false);
+        }
         $("auto-eat-special").value = String(settings?.special !== false);
         const rawSourceRef = String(settings?.sourceRef || "").trim();
         let initialKind = "coordinate";
@@ -731,6 +736,8 @@
                 foodLevelThreshold: $("auto-eat-threshold").valueAsNumber,
                 intervalSeconds: $("auto-eat-interval").valueAsNumber,
                 special: $("auto-eat-special").value === "true",
+                stopWhenFull: $("auto-eat-stop-when-full")
+                    ? $("auto-eat-stop-when-full").value === "true" : true,
                 autoRefill: source.checked,
                 refillCount: refillCount.valueAsNumber
             });
@@ -810,6 +817,8 @@
                         foodLevelThreshold: $("auto-eat-threshold").value,
                         intervalSeconds: $("auto-eat-interval").value,
                         special: $("auto-eat-special").value === "true",
+                        stopWhenFull: $("auto-eat-stop-when-full")
+                            ? $("auto-eat-stop-when-full").value === "true" : true,
                         autoRefill: source.checked,
                         sourceKind: sourceKind.value,
                         coordinateId: coordinate.value,
@@ -834,6 +843,7 @@
                 foodLevelThreshold: Number(d.foodLevelThreshold ?? 18),
                 intervalSeconds: Number(d.intervalSeconds ?? 60),
                 special: d.special !== false,
+                stopWhenFull: d.stopWhenFull !== false,
                 autoRefill: Boolean(d.autoRefill),
                 sourceRef: d.sourceKind === "range" ? (d.rangeRef || null)
                     : d.sourceKind === "zone" ? (d.categoryZoneId ? "category-zone:" + d.categoryZoneId : null)

@@ -22,27 +22,36 @@ import java.util.UUID;
 public record AutoEatTask(UUID id, Settings settings) {
     public record Settings(String name, String foodItemId, UUID coordinateId,
             int foodLevelThreshold, int intervalSeconds, boolean enabled,
-            TaskPriority priority, boolean autoRefill, int refillCount, UUID categoryZoneId, Boolean special,
-            String sourceRef) {
+            TaskPriority priority, boolean autoRefill, int refillCount, UUID categoryZoneId,
+            Boolean special, String sourceRef, Boolean stopWhenFull) {
         public Settings(String name, String foodItemId, UUID coordinateId,
                 int foodLevelThreshold, int intervalSeconds, boolean enabled,
-                TaskPriority priority, boolean autoRefill, int refillCount, UUID categoryZoneId, Boolean special) {
+                TaskPriority priority, boolean autoRefill, int refillCount, UUID categoryZoneId,
+                Boolean special, String sourceRef) {
             this(name, foodItemId, coordinateId, foodLevelThreshold, intervalSeconds, enabled,
-                    priority, autoRefill, refillCount, categoryZoneId, special, null);
+                    priority, autoRefill, refillCount, categoryZoneId, special, sourceRef, true);
+        }
+
+        public Settings(String name, String foodItemId, UUID coordinateId,
+                int foodLevelThreshold, int intervalSeconds, boolean enabled,
+                TaskPriority priority, boolean autoRefill, int refillCount, UUID categoryZoneId,
+                Boolean special) {
+            this(name, foodItemId, coordinateId, foodLevelThreshold, intervalSeconds, enabled,
+                    priority, autoRefill, refillCount, categoryZoneId, special, null, true);
         }
 
         public Settings(String name, String foodItemId, UUID coordinateId,
                 int foodLevelThreshold, int intervalSeconds, boolean enabled,
                 TaskPriority priority, boolean autoRefill, int refillCount, UUID categoryZoneId) {
             this(name, foodItemId, coordinateId, foodLevelThreshold, intervalSeconds, enabled,
-                    priority, autoRefill, refillCount, categoryZoneId, true);
+                    priority, autoRefill, refillCount, categoryZoneId, true, null, true);
         }
 
         public Settings(String name, String foodItemId, UUID coordinateId,
                 int foodLevelThreshold, int intervalSeconds, boolean enabled,
                 TaskPriority priority, boolean autoRefill, int refillCount) {
             this(name, foodItemId, coordinateId, foodLevelThreshold, intervalSeconds, enabled,
-                    priority, autoRefill, refillCount, null);
+                    priority, autoRefill, refillCount, null, true, null, true);
         }
 
         public Settings(String name, String foodItemId, UUID coordinateId,
@@ -55,11 +64,13 @@ public record AutoEatTask(UUID id, Settings settings) {
         public Settings {
             foodItemId = Objects.requireNonNull(foodItemId, "foodItemId").trim();
             priority = priority == null ? TaskPriority.URGENT : priority;
-            var options = new AutoEatOptions(autoRefill, coordinateId, refillCount, categoryZoneId, special, sourceRef);
+            var options = new AutoEatOptions(autoRefill, coordinateId, refillCount,
+                    categoryZoneId, special, sourceRef, stopWhenFull);
             coordinateId = options.coordinateId();
             categoryZoneId = options.categoryZoneId();
             special = options.special();
             sourceRef = options.sourceRef();
+            stopWhenFull = options.stopWhenFull();
             if (foodLevelThreshold < 0 || foodLevelThreshold >= 20) {
                 throw new IllegalArgumentException("饱食度阈值必须在 0 到 19 之间");
             }
@@ -71,11 +82,12 @@ public record AutoEatTask(UUID id, Settings settings) {
 
         TaskDefinition task(UUID id, String taskName) {
             return new TaskDefinition(id, taskName, priority, false,
-                    TaskFlowTemplates.scheduledEating(autoRefill ? sourceRef : null, foodItemId, foodLevelThreshold,
-                            refillCount),
+                    TaskFlowTemplates.scheduledEating(autoRefill ? sourceRef : null, foodItemId,
+                            foodLevelThreshold, refillCount),
                     null, null, false, false, null,
                     null,
-                    new AutoEatOptions(autoRefill, coordinateId, refillCount, categoryZoneId, special, sourceRef));
+                    new AutoEatOptions(autoRefill, coordinateId, refillCount, categoryZoneId,
+                            special, sourceRef, stopWhenFull));
         }
 
         TaskTriggerDefinition trigger(TaskDefinition task, boolean listening) {
@@ -110,8 +122,10 @@ public record AutoEatTask(UUID id, Settings settings) {
                     hunger.parameters().get(ConfigValidator.FOOD_ITEM_ID), null,
                     trigger.foodLevelThreshold(), trigger.intervalTicks() / 20, trigger.enabled(),
                     task.priority(), options == null ? ref != null : options.autoRefill(),
-                    options == null ? AutoEatOptions.DEFAULT_REFILL_COUNT : options.refillCount(), null,
-                    options == null || options.special(), options == null ? ref : options.sourceRef()));
+                    options == null ? AutoEatOptions.DEFAULT_REFILL_COUNT : options.refillCount(),
+                    null, options == null || options.special(),
+                    options == null ? ref : options.sourceRef(),
+                    options == null || options.stopWhenFull()));
         }
         if (hunger.kind() != TaskStepKind.IF || hunger.steps().isEmpty()) {
             return null;
@@ -129,8 +143,9 @@ public record AutoEatTask(UUID id, Settings settings) {
             return new AutoEatTask(task.id(), new Settings(task.name(),
                     eat.parameters().get(ConfigValidator.FOOD_ITEM_ID), options.coordinateId(),
                     trigger.foodLevelThreshold(), trigger.intervalTicks() / 20, trigger.enabled(),
-                    task.priority(), options.autoRefill(), options.refillCount(), options.categoryZoneId(),
-                    options.special(), options.sourceRef()));
+                    task.priority(), options.autoRefill(), options.refillCount(),
+                    options.categoryZoneId(), options.special(), options.sourceRef(),
+                    options.stopWhenFull()));
         }
         UUID coordinate = null;
         if (meals.steps().size() == 2) {

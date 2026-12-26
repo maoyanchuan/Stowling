@@ -8,6 +8,7 @@ import com.stowling.modules.category.CategoryLayoutState;
 import com.stowling.modules.scan.ScanStatus;
 import com.stowling.modules.scheduler.CacheRefreshTask;
 import com.stowling.modules.scheduler.MinecraftSchedulerServices;
+import com.stowling.modules.scheduler.PreemptionMode;
 import com.stowling.modules.scheduler.SchedulerController;
 import com.stowling.modules.scheduler.SchedulerState;
 import com.stowling.modules.scheduler.SchedulerSubmissionResult;
@@ -18,19 +19,23 @@ import com.stowling.modules.warehouse.Warehouse;
 import dev.stowling.control.InventoryInfo;
 import dev.stowling.inventory.WarehouseInventory;
 import dev.stowling.v2.control.CategoryScanRequest;
-import dev.stowling.v2.scan.CategoryScanResult;
+import dev.stowling.v2.control.PlayerInventoryResponse;
 import dev.stowling.v2.control.SyncVersionTracker;
 import dev.stowling.v2.model.AppConfig;
+import dev.stowling.v2.model.AutoEatOptions;
+import dev.stowling.v2.model.ContainerCacheRefresh;
 import dev.stowling.v2.model.TaskDefinition;
 import dev.stowling.v2.runtime.TaskRunCoordinator;
 import dev.stowling.v2.runtime.TaskRunSnapshot;
 import dev.stowling.v2.runtime.TaskSchedulerPort;
+import dev.stowling.v2.scan.CategoryScanResult;
 import java.time.Clock;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.TimeUnit;
 import java.util.List;
+import java.util.OptionalInt;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import net.minecraft.client.Minecraft;
 import net.minecraft.resources.Identifier;
 
@@ -44,6 +49,7 @@ public final class StowlingModuleRuntime implements AutoCloseable, TaskScheduler
     private final MinecraftSchedulerServices services;
     private final SchedulerController scheduler;
     private final CategoryLayoutController categoryScanner;
+    private final BackpackBridge backpack;
     private PendingScan pendingScan;
     private final TaskRunCoordinator coordinator;
     private volatile AppConfig config = AppConfig.empty();
@@ -56,8 +62,11 @@ public final class StowlingModuleRuntime implements AutoCloseable, TaskScheduler
         scheduler = new SchedulerController(services);
         categoryScanner = new CategoryLayoutController(minecraft);
         scheduler.register(CacheRefreshTask.factory());
+        scheduler.register(AutoEatSchedulerTask.factory(minecraft, services));
         coordinator = new TaskRunCoordinator(this, () -> dimension != null, Clock.systemUTC(),
                 versions);
+        backpack = new BackpackBridge(minecraft, services.inventory(),
+                () -> !"IDLE".equals(coordinator.status()), versions);
     }
 
     public TaskRunCoordinator coordinator() {
@@ -70,6 +79,15 @@ public final class StowlingModuleRuntime implements AutoCloseable, TaskScheduler
 
     public List<InventoryInfo> inventory() {
         return views.inventory();
+    }
+
+    public PlayerInventoryResponse playerInventory() {
+        return backpack.snapshot();
+    }
+
+    public PlayerInventoryResponse setPlayerInventoryLocked(String revision, int slotIndex,
+            boolean locked) {
+        return backpack.setLocked(revision, slotIndex, locked);
     }
 
     public WarehouseInventory warehouse(boolean force) {
@@ -136,6 +154,7 @@ public final class StowlingModuleRuntime implements AutoCloseable, TaskScheduler
         }
         tickCategoryScan();
         coordinator.tick();
+        backpack.tick();
     }
 
     private synchronized void tickCategoryScan() {
@@ -177,16 +196,39 @@ public final class StowlingModuleRuntime implements AutoCloseable, TaskScheduler
     @Override
     public SchedulerSubmissionResult submit(AppConfig source, TaskDefinition task,
             TaskRunSnapshot run) {
-        var parameters = RefreshCacheAreaResolver.resolve(source, task, dimension);
-        var priority = switch (run.priority()) {
-            case BACKGROUND -> TaskPriority.LOW;
-            case NORMAL -> TaskPriority.NORMAL;
-            case URGENT -> TaskPriority.URGENT;
-        };
-        var resources = Set.of(TaskResource.MOVEMENT, TaskResource.SCAN, TaskResource.CONTAINER,
-                TaskResource.WAREHOUSE);
-        return scheduler.submit(new SchedulerTaskRequest(run.runId().toString(),
-                CacheRefreshTask.TYPE, priority, resources, parameters));
+        if (AutoEatOptions.isRound(task.steps())) {
+            var parameters = AutoEatRefillResolver.resolve(source, task, dimension);
+            var priority = parameters.special() ? TaskPriority.URGENT : TaskPriority.NORMAL;
+            var resources = Set.of(TaskResource.INVENTORY, TaskResource.MOVEMENT,
+                    TaskResource.CONTAINER, TaskResource.WAREHOUSE);
+            return scheduler.submit(new SchedulerTaskRequest(run.runId().toString(),
+                    AutoEatSchedulerTask.TYPE, priority, resources, parameters,
+                    parameters.preemptionMode()));
+        }
+        if (ContainerCacheRefresh.isManualTask(task)) {
+            var parameters = RefreshCacheAreaResolver.resolve(source, task, dimension);
+            var priority = switch (run.priority()) {
+                case BACKGROUND -> TaskPriority.LOW;
+                case NORMAL -> TaskPriority.NORMAL;
+                case URGENT -> TaskPriority.URGENT;
+            };
+            var resources = Set.of(TaskResource.MOVEMENT, TaskResource.SCAN,
+                    TaskResource.CONTAINER, TaskResource.WAREHOUSE);
+            return scheduler.submit(new SchedulerTaskRequest(run.runId().toString(),
+                    CacheRefreshTask.TYPE, priority, resources, parameters,
+                    PreemptionMode.INTERRUPT));
+        }
+        throw new IllegalStateException("该任务类型暂未接入调度器");
+    }
+
+    @Override
+    public OptionalInt playerFoodLevel() {
+        var player = minecraft.player;
+        if (minecraft.level == null || player == null || player.isRemoved()
+                || player.isCreative() || player.isSpectator()) {
+            return OptionalInt.empty();
+        }
+        return OptionalInt.of(player.getFoodData().getFoodLevel());
     }
 
     @Override

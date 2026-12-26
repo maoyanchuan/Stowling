@@ -98,6 +98,7 @@ def eat_page() -> Iterator[Any]:
                             categoryZoneId: body.categoryZoneId,
                             foodLevelThreshold: body.foodLevelThreshold,
                             intervalSeconds: body.intervalSeconds, special: body.special,
+                            stopWhenFull: body.stopWhenFull,
                             autoRefill: body.autoRefill, refillCount: body.refillCount
                         });
                         taskId = backend.tasks[0].id;
@@ -212,7 +213,14 @@ def test_chinese_food_and_zone_persist_without_mixing_sources(eat_page: Any) -> 
     food.fill("金胡萝卜")
     page.wait_for_function("backend.tasks[0].settings.foodItemId === 'minecraft:golden_carrot'")
     assert "金胡萝卜" in page.locator("#auto-eat-food-note").inner_text()
-    assert page.locator('#auto-eat-flow-canvas [data-flow-step="food"] .classify-node-val').inner_text() == "金胡萝卜"
+    assert page.locator('#auto-eat-flow-canvas [data-flow-step="food"] .classify-node-val').inner_text() == "金胡萝卜 · 吃饱停"
+    page.locator("#auto-eat-stop-when-full + .task-select-trigger").click()
+    page.locator(".task-select-menu:not([hidden]) [role=option]").last.click()
+    page.wait_for_function("backend.tasks[0].settings.stopWhenFull === false")
+    assert page.locator('#auto-eat-flow-canvas [data-flow-step="food"] .classify-node-val').inner_text() == "金胡萝卜 · 吃一口停"
+    page.locator("#auto-eat-stop-when-full + .task-select-trigger").click()
+    page.locator(".task-select-menu:not([hidden]) [role=option]").first.click()
+    page.wait_for_function("backend.tasks[0].settings.stopWhenFull === true")
     select_step(page, "refill")
     page.locator("#auto-eat-refill").check()
     settle(page)

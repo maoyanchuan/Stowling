@@ -385,7 +385,8 @@ public final class ConfigStore {
         options.remove("preferInventory");
         options.remove("storageExperiments");
         requireFields(options, "autoEatOptions",
-                Set.of("autoRefill", "coordinateId", "refillCount", "categoryZoneId", "special", "sourceRef"),
+                Set.of("autoRefill", "coordinateId", "refillCount", "categoryZoneId", "special",
+                        "sourceRef", "stopWhenFull"),
                 Set.of("autoRefill", "refillCount"));
         JsonElement source = options.get("sourceRef");
         if (source != null && !source.isJsonNull()
@@ -393,6 +394,7 @@ public final class ConfigStore {
             throw new V2ValidationException("autoEatOptions.sourceRef 必须是字符串");
         }
         requireOptionalBoolean(options, "special", "autoEatOptions");
+        requireOptionalBoolean(options, "stopWhenFull", "autoEatOptions");
         requireOptionalBoolean(options, "autoRefill", "autoEatOptions");
         JsonElement count = options.get("refillCount");
         try {

@@ -1424,7 +1424,7 @@
                                                             <span class="settings-copy">
                                                                 <label for="auto-eat-food">食物</label>
                                                                 <span id="auto-eat-food-note" class="settings-description">
-                                                                    输入中文名称或物品 ID 搜索。
+                                                                    输入中文名称或物品 ID 搜索，仅食用背包里已锁定的该食物。
                                                                 </span>
                                                             </span>
                                                             <input id="auto-eat-food" type="text"
@@ -1433,6 +1433,16 @@
                                                                    spellcheck="false" autocomplete="off" required>
                                                             <datalist id="auto-eat-suggestions"></datalist>
                                                         </div>
+                                                        <label class="move-field" for="auto-eat-stop-when-full">
+                                                            <span class="settings-copy">
+                                                                <span>进食停止方式</span>
+                                                                <span class="settings-description">控制触发后吃到饱食度回满，还是只吃 1 个就停。</span>
+                                                            </span>
+                                                            <select id="auto-eat-stop-when-full">
+                                                                <option value="true" selected data-description="连续吃到饱食度回满或已锁定食物耗尽">吃饱停</option>
+                                                                <option value="false" data-description="吃下 1 个食物后立刻停下并恢复原任务">吃一口就停</option>
+                                                            </select>
+                                                        </label>
                                                     </div>
                                                     <div class="classify-stage-panel" data-flow-panel="refill" hidden>
                                                         <div class="move-field auto-eat-switch-row">
@@ -1440,7 +1450,7 @@
                                                                 <label for="auto-eat-refill">自动补给</label>
                                                                 <span id="auto-eat-inventory-note"
                                                                       class="settings-description">
-                                                                    关闭后仅吃背包食物，吃光不自动补货。
+                                                                    关闭后仅吃背包里已锁定的食物，吃光不自动补货。
                                                                 </span>
                                                             </span>
                                                             <span class="auto-eat-refill-actions">

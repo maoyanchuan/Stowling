@@ -4,11 +4,13 @@ import com.stowling.modules.scheduler.SchedulerTaskSnapshot;
 import dev.stowling.v2.control.RunListResponse;
 import dev.stowling.v2.control.SyncVersionTracker;
 import dev.stowling.v2.model.AppConfig;
+import dev.stowling.v2.model.AutoEatOptions;
 import dev.stowling.v2.model.ContainerCacheRefresh;
 import dev.stowling.v2.model.TaskDefinition;
 import dev.stowling.v2.model.TaskPriority;
 import dev.stowling.v2.model.TaskSchedule;
 import dev.stowling.v2.model.TaskTriggerDefinition;
+import dev.stowling.v2.model.TaskTriggerType;
 import dev.stowling.v2.runtime.TaskActivityLog.Kind;
 import java.time.Clock;
 import java.time.Instant;
@@ -34,6 +36,8 @@ public final class TaskRunCoordinator {
     private final ArrayDeque<TaskActivityLog.Entry> activity = new ArrayDeque<>();
     private final Map<TaskTriggerDefinition, Instant> deadlines = new LinkedHashMap<>();
     private final Map<UUID, TaskDefinition> scheduled = new LinkedHashMap<>();
+    private final Map<TaskTriggerDefinition, Instant> foodChecks = new LinkedHashMap<>();
+    private final Map<UUID, TaskDefinition> foodTasks = new LinkedHashMap<>();
     private AppConfig config = AppConfig.empty();
     private long sequence;
 
@@ -56,21 +60,33 @@ public final class TaskRunCoordinator {
     public synchronized void configure(AppConfig updated) {
         config = updated;
         scheduled.clear();
+        foodTasks.clear();
         for (var task : config.tasks()) {
             if (ContainerCacheRefresh.isManualTask(task)) {
                 scheduled.put(task.id(), task);
+            } else if (AutoEatOptions.isRound(task.steps())) {
+                foodTasks.put(task.id(), task);
             }
         }
         var previous = new LinkedHashMap<>(deadlines);
+        var previousFood = new LinkedHashMap<>(foodChecks);
         deadlines.clear();
+        foodChecks.clear();
+        var current = now();
         for (var trigger : config.triggers()) {
-            if (trigger.enabled() && trigger.schedule() != null
-                    && scheduled.containsKey(trigger.targetTaskId())) {
+            if (!trigger.enabled()) {
+                continue;
+            }
+            if (trigger.schedule() != null && scheduled.containsKey(trigger.targetTaskId())) {
                 var next = previous.get(trigger);
-                deadlines.put(trigger, next == null ? nextAt(trigger.schedule(), now()) : next);
+                deadlines.put(trigger, next == null ? nextAt(trigger.schedule(), current) : next);
+            } else if (trigger.type() == TaskTriggerType.FOOD_LEVEL_AT_OR_BELOW
+                    && foodTasks.containsKey(trigger.targetTaskId())) {
+                var next = previousFood.get(trigger);
+                foodChecks.put(trigger, next == null ? current : next);
             }
         }
-        if (!previous.equals(deadlines)) {
+        if (!previous.equals(deadlines) || !previousFood.equals(foodChecks)) {
             changed();
         }
     }
@@ -102,7 +118,7 @@ public final class TaskRunCoordinator {
     public synchronized TaskRunSnapshot submit(AppConfig source, TaskDefinition task,
             TaskPriority priority) {
         if (!inWorld.getAsBoolean()) {
-            throw new IllegalStateException("请先进入游戏世界后再启动刷新缓存任务");
+            throw new IllegalStateException("请先进入游戏世界后再启动任务");
         }
         var run = enqueue(task, priority == null ? task.priority() : priority);
         commands.add(() -> start(source, task, run));
@@ -187,6 +203,25 @@ public final class TaskRunCoordinator {
                 var task = scheduled.get(trigger.targetTaskId());
                 entry.setValue(nextAt(trigger.schedule(), time));
                 start(config, task, enqueue(task, trigger.priority()));
+            }
+        }
+        if (inWorld.getAsBoolean() && !foodChecks.isEmpty()) {
+            var level = scheduler.playerFoodLevel();
+            for (var entry : foodChecks.entrySet()) {
+                if (entry.getValue().isAfter(time)) {
+                    continue;
+                }
+                var trigger = entry.getKey();
+                long intervalMillis = Math.max(1, trigger.intervalTicks()) * 50L;
+                entry.setValue(time.plusMillis(intervalMillis));
+                if (level.isEmpty() || trigger.foodLevelThreshold() == null
+                        || level.getAsInt() > trigger.foodLevelThreshold()) {
+                    continue;
+                }
+                var task = foodTasks.get(trigger.targetTaskId());
+                if (task != null && state(task.id()) == null) {
+                    start(config, task, enqueue(task, trigger.priority()));
+                }
             }
         }
         var state = scheduler.advance();
@@ -309,6 +344,16 @@ public final class TaskRunCoordinator {
                     task.id(), task.name(), trigger.priority(),
                     busy ? TaskTriggerState.RUNNING : TaskTriggerState.IDLE,
                     busy ? "正在运行" : "等待定时触发", next));
+        });
+        foodChecks.forEach((trigger, next) -> {
+            var task = foodTasks.get(trigger.targetTaskId());
+            boolean busy = state(task.id()) != null;
+            String detail = busy ? "正在进食"
+                    : "监听中 · 饱食 ≤ " + trigger.foodLevelThreshold();
+            triggers.add(new TaskTriggerSnapshot(trigger.id(), trigger.name(), trigger.type(),
+                    task.id(), task.name(), trigger.priority(),
+                    busy ? TaskTriggerState.RUNNING : TaskTriggerState.IDLE,
+                    detail, next));
         });
         return new RunListResponse(runs, queue, triggers, List.copyOf(activity));
     }

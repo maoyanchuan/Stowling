@@ -10,19 +10,26 @@ public record AutoEatOptions(
         int refillCount,
         UUID categoryZoneId,
         Boolean special,
-        String sourceRef
+        String sourceRef,
+        Boolean stopWhenFull
 ) {
-    public AutoEatOptions(boolean autoRefill, UUID coordinateId, int refillCount, UUID categoryZoneId,
-            Boolean special) {
-        this(autoRefill, coordinateId, refillCount, categoryZoneId, special, null);
+    public AutoEatOptions(boolean autoRefill, UUID coordinateId, int refillCount,
+            UUID categoryZoneId, Boolean special, String sourceRef) {
+        this(autoRefill, coordinateId, refillCount, categoryZoneId, special, sourceRef, true);
     }
 
-    public AutoEatOptions(boolean autoRefill, UUID coordinateId, int refillCount, UUID categoryZoneId) {
-        this(autoRefill, coordinateId, refillCount, categoryZoneId, true);
+    public AutoEatOptions(boolean autoRefill, UUID coordinateId, int refillCount,
+            UUID categoryZoneId, Boolean special) {
+        this(autoRefill, coordinateId, refillCount, categoryZoneId, special, null, true);
+    }
+
+    public AutoEatOptions(boolean autoRefill, UUID coordinateId, int refillCount,
+            UUID categoryZoneId) {
+        this(autoRefill, coordinateId, refillCount, categoryZoneId, true, null, true);
     }
 
     public AutoEatOptions(boolean autoRefill, UUID coordinateId, int refillCount) {
-        this(autoRefill, coordinateId, refillCount, null);
+        this(autoRefill, coordinateId, refillCount, null, true, null, true);
     }
 
     public static final int DEFAULT_REFILL_COUNT = 64;
@@ -33,7 +40,12 @@ public record AutoEatOptions(
     }
 
     public AutoEatOptions {
-        if (special == null) special = true;
+        if (special == null) {
+            special = true;
+        }
+        if (stopWhenFull == null) {
+            stopWhenFull = true;
+        }
         if (refillCount < 1 || refillCount > MAX_REFILL_COUNT) {
             throw new IllegalArgumentException("拿取数量必须在 1 到 2304 之间");
         }

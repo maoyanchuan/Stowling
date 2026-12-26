@@ -7,12 +7,15 @@ import com.stowling.modules.scheduler.SchedulerTaskStatus;
 import com.stowling.modules.scheduler.TaskProgress;
 import dev.stowling.v2.control.SyncVersionTracker;
 import dev.stowling.v2.model.AppConfig;
+import dev.stowling.v2.model.AutoEatOptions;
 import dev.stowling.v2.model.ContainerCacheRefresh;
 import dev.stowling.v2.model.TaskDefinition;
+import dev.stowling.v2.model.TaskFlowTemplates;
 import dev.stowling.v2.model.TaskPriority;
 import dev.stowling.v2.model.TaskSchedule;
 import dev.stowling.v2.model.TaskStep;
 import dev.stowling.v2.model.TaskTriggerDefinition;
+import dev.stowling.v2.model.TaskTriggerType;
 import dev.stowling.v2.runtime.TaskActivityLog.Kind;
 import java.time.Clock;
 import java.time.Instant;
@@ -21,6 +24,7 @@ import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -243,15 +247,52 @@ class TaskRunCoordinatorTest {
         assertEquals(Instant.ofEpochSecond(86400), TaskRunCoordinator.nextAt(daily, Instant.EPOCH));
     }
 
+    @Test
+    void foodListenerTriggersEvenWhileAnotherTaskRunsAndRespectsInterval() {
+        var eatId = UUID.randomUUID();
+        var eatTask = new TaskDefinition(eatId, "自动进食", TaskPriority.URGENT, false,
+                TaskFlowTemplates.scheduledEating(null, "minecraft:bread", 16, 64),
+                null, null, false, false, null, null,
+                new AutoEatOptions(false, null, 64, null, true, null, false));
+        var trigger = new TaskTriggerDefinition(UUID.randomUUID(), "自动进食",
+                TaskTriggerType.FOOD_LEVEL_AT_OR_BELOW, eatId, TaskPriority.URGENT,
+                100, 100, null, null, 16, null, null, null, null);
+        var config = new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION, List.of(),
+                List.of(task, eatTask), List.of(), List.of(), List.of(trigger),
+                List.of(), List.of(), dev.stowling.v2.model.CoordinateCatalog.EMPTY);
+        runs.configure(config);
+        runs.submit(config, task, TaskPriority.NORMAL);
+
+        scheduler.foodLevel = OptionalInt.of(18);
+        runs.tick();
+        assertEquals(1, scheduler.submitted);
+        assertEquals(1, runs.runs().triggers().size());
+
+        scheduler.foodLevel = OptionalInt.of(14);
+        scheduler.time = scheduler.time.plusSeconds(2);
+        runs.tick();
+        assertEquals(1, scheduler.submitted);
+
+        scheduler.time = scheduler.time.plusSeconds(4);
+        runs.tick();
+        assertEquals(2, scheduler.submitted);
+    }
+
     private static final class FakeScheduler extends Clock implements TaskSchedulerPort {
         private Instant time = Instant.EPOCH;
         private int submitted;
         private int cancelled;
         private int ticks;
         private UUID current;
+        private OptionalInt foodLevel = OptionalInt.empty();
         private SchedulerTaskStatus status = SchedulerTaskStatus.RUNNING;
         private TaskProgress progress = new TaskProgress("刷新", 2, 3, null);
         private String reason;
+
+        @Override
+        public OptionalInt playerFoodLevel() {
+            return foodLevel;
+        }
 
         @Override
         public Instant instant() {

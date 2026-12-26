@@ -4,6 +4,7 @@ import com.stowling.modules.scheduler.SchedulerState;
 import com.stowling.modules.scheduler.SchedulerSubmissionResult;
 import dev.stowling.v2.model.AppConfig;
 import dev.stowling.v2.model.TaskDefinition;
+import java.util.OptionalInt;
 import java.util.UUID;
 
 public interface TaskSchedulerPort {
@@ -12,4 +13,8 @@ public interface TaskSchedulerPort {
     void cancel(UUID runId);
 
     SchedulerState advance();
+
+    default OptionalInt playerFoodLevel() {
+        return OptionalInt.empty();
+    }
 }

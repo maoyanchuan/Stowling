@@ -1216,7 +1216,8 @@ public final class V2ControlServer implements AutoCloseable {
                 "intervalSeconds");
         requireFieldsAny(json, Set.of("revision", "name", "foodItemId", "coordinateId",
                 "foodLevelThreshold", "intervalSeconds", "priority", "autoRefill",
-                "refillCount", "categoryZoneId", "special", "sourceRef"), required);
+                "refillCount", "categoryZoneId", "special", "sourceRef", "stopWhenFull"),
+                required);
         UUID coordinate = optionalUuid(json, "coordinateId");
         UUID zone = optionalUuid(json, "categoryZoneId");
         String source = optionalString(json, "sourceRef");
@@ -1225,11 +1226,13 @@ public final class V2ControlServer implements AutoCloseable {
         return new AutoEatTask.Settings(optionalString(json, "name"), string(json, "foodItemId"),
                 coordinate, integer(json, "foodLevelThreshold"),
                 integer(json, "intervalSeconds"), false,
-                optionalPriority(json, "priority"), autoRefill == null ? source != null || coordinate != null || zone != null
+                optionalPriority(json, "priority"), autoRefill == null
+                        ? source != null || coordinate != null || zone != null
                         : autoRefill,
                 refillCount == null
                         ? dev.stowling.v2.model.AutoEatOptions.DEFAULT_REFILL_COUNT : refillCount,
-                zone, optionalBooleanValue(json, "special"), source);
+                zone, optionalBooleanValue(json, "special"), source,
+                optionalBooleanValue(json, "stopWhenFull"));
     }
 
     private static AutoClassifyTaskRequest autoClassifyRequest(

@@ -14,7 +14,7 @@ public final class AutoEatFoodCatalog {
 
     public record Entry(String id, String name) {}
 
-    static boolean edible(ItemStack stack) {
+    public static boolean edible(ItemStack stack) {
         return stack.has(DataComponents.FOOD) && stack.has(DataComponents.CONSUMABLE);
     }
 

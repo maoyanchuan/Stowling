@@ -1,0 +1,285 @@
+package dev.stowling.v2.runtime;
+
+import com.stowling.modules.scheduler.SchedulerTaskSnapshot;
+import dev.stowling.v2.control.RunListResponse;
+import dev.stowling.v2.control.SyncVersionTracker;
+import dev.stowling.v2.model.AppConfig;
+import dev.stowling.v2.model.ContainerCacheRefresh;
+import dev.stowling.v2.model.TaskDefinition;
+import dev.stowling.v2.model.TaskPriority;
+import dev.stowling.v2.model.TaskSchedule;
+import dev.stowling.v2.model.TaskTriggerDefinition;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.LocalTime;
+import java.time.ZoneId;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.UUID;
+import java.util.function.BooleanSupplier;
+
+public final class TaskRunCoordinator {
+    private final TaskSchedulerPort scheduler;
+    private final BooleanSupplier inWorld;
+    private final Clock clock;
+    private final SyncVersionTracker versions;
+    private final ArrayDeque<Runnable> commands = new ArrayDeque<>();
+    private final Map<UUID, TaskRunSnapshot> active = new LinkedHashMap<>();
+    private final ArrayDeque<TaskRunSnapshot> history = new ArrayDeque<>();
+    private final ArrayDeque<TaskActivityLog.Entry> activity = new ArrayDeque<>();
+    private final Map<TaskTriggerDefinition, Instant> deadlines = new LinkedHashMap<>();
+    private final Map<UUID, TaskDefinition> scheduled = new LinkedHashMap<>();
+    private AppConfig config = AppConfig.empty();
+    private long sequence;
+
+    public TaskRunCoordinator(TaskSchedulerPort scheduler, BooleanSupplier inWorld,
+            Clock clock, SyncVersionTracker versions) {
+        this.scheduler = scheduler;
+        this.inWorld = inWorld;
+        this.clock = clock;
+        this.versions = versions;
+    }
+
+    public SyncVersionTracker versions() {
+        return versions;
+    }
+
+    public Instant now() {
+        return clock.instant();
+    }
+
+    public synchronized void configure(AppConfig updated) {
+        config = updated;
+        scheduled.clear();
+        for (var task : config.tasks()) {
+            if (ContainerCacheRefresh.isManualTask(task)) {
+                scheduled.put(task.id(), task);
+            }
+        }
+        var previous = new LinkedHashMap<>(deadlines);
+        deadlines.clear();
+        for (var trigger : config.triggers()) {
+            if (trigger.enabled() && trigger.schedule() != null
+                    && scheduled.containsKey(trigger.targetTaskId())) {
+                var next = previous.get(trigger);
+                deadlines.put(trigger, next == null ? nextAt(trigger.schedule(), now()) : next);
+            }
+        }
+        if (!previous.equals(deadlines)) {
+            changed();
+        }
+    }
+
+    static Instant nextAt(TaskSchedule schedule, Instant now) {
+        if (schedule.mode() == TaskSchedule.Mode.INTERVAL) {
+            Long rawAnchor = schedule.anchorEpochSecond();
+            long anchor = rawAnchor != null ? rawAnchor : now.getEpochSecond();
+            long period = schedule.intervalMinutes() * 60L;
+            long elapsed = Math.max(0, now.getEpochSecond() - anchor);
+            return Instant.ofEpochSecond(anchor + (elapsed / period + 1) * period);
+        }
+        var zone = ZoneId.of(schedule.zoneId());
+        var date = now.atZone(zone).toLocalDate();
+        var time = LocalTime.parse(schedule.time());
+        var next = date.atTime(time).atZone(zone).toInstant();
+        return next.isAfter(now) ? next : date.plusDays(1).atTime(time).atZone(zone).toInstant();
+    }
+
+    public synchronized Instant nextAt(UUID taskId) {
+        for (var entry : deadlines.entrySet()) {
+            if (entry.getKey().targetTaskId().equals(taskId)) {
+                return entry.getValue();
+            }
+        }
+        return null;
+    }
+
+    public synchronized TaskRunSnapshot submit(AppConfig source, TaskDefinition task,
+            TaskPriority priority) {
+        if (!inWorld.getAsBoolean()) {
+            throw new IllegalStateException("请先进入游戏世界后再启动刷新缓存任务");
+        }
+        var run = enqueue(task, priority == null ? task.priority() : priority);
+        commands.add(() -> start(source, task, run));
+        return run;
+    }
+
+    private TaskRunSnapshot enqueue(TaskDefinition task, TaskPriority priority) {
+        var time = now();
+        var run = new TaskRunSnapshot(UUID.randomUUID(), task.id(), task.name(), priority,
+                task.repeatWhenIdle(), TaskRunState.QUEUED, 0, 0, "等待调度", time, time);
+        active.put(run.runId(), run);
+        log(run, TaskActivityLog.Kind.START);
+        return run;
+    }
+
+    private void start(AppConfig source, TaskDefinition task, TaskRunSnapshot run) {
+        var pending = active.get(run.runId());
+        if (pending.state() == TaskRunState.INTERRUPTING) {
+            update(pending, TaskRunState.CANCELLED, 0, 0, "已取消");
+            return;
+        }
+        try {
+            var result = scheduler.submit(source, task, run);
+            if (!result.accepted()) {
+                update(run, TaskRunState.FAILED, 0, 0,
+                        Objects.requireNonNullElse(result.reason(), "调度器拒绝任务"));
+            }
+        } catch (RuntimeException failure) {
+            update(run, TaskRunState.FAILED, 0, 0,
+                    Objects.requireNonNullElse(failure.getMessage(), "提交任务失败"));
+        }
+    }
+
+    public synchronized void cancelTask(UUID taskId) {
+        for (var run : List.copyOf(active.values())) {
+            if (run.taskId().equals(taskId)) {
+                cancel(run.runId(), false);
+            }
+        }
+    }
+
+    public synchronized void cancel(UUID id, boolean force) {
+        var run = active.get(id);
+        if (run == null) {
+            throw new TaskRunNotFoundException();
+        }
+        if (run.state() != TaskRunState.INTERRUPTING) {
+            update(run, TaskRunState.INTERRUPTING, run.completedSteps(), run.totalSteps(),
+                    force ? "正在强制停止" : "正在取消");
+            commands.add(() -> stop(id, force ? "已强制停止" : "已取消"));
+        }
+    }
+
+    private void stop(UUID id, String message) {
+        var run = active.get(id);
+        if (run == null) {
+            return;
+        }
+        scheduler.cancel(id);
+        update(run, TaskRunState.CANCELLED, run.completedSteps(), run.totalSteps(), message);
+    }
+
+    public synchronized void leaveWorld() {
+        commands.clear();
+        for (var id : List.copyOf(active.keySet())) {
+            stop(id, "已离开游戏世界");
+        }
+    }
+
+    public synchronized void tick() {
+        while (!commands.isEmpty()) {
+            commands.remove().run();
+        }
+        var time = now();
+        for (var entry : deadlines.entrySet()) {
+            if (!active.isEmpty()) {
+                break;
+            }
+            if (!entry.getValue().isAfter(time)) {
+                var trigger = entry.getKey();
+                var task = scheduled.get(trigger.targetTaskId());
+                entry.setValue(nextAt(trigger.schedule(), time));
+                start(config, task, enqueue(task, trigger.priority()));
+            }
+        }
+        var state = scheduler.advance();
+        state.lastFinished().ifPresent(this::sync);
+        state.current().ifPresent(this::sync);
+        state.pending().forEach(this::sync);
+    }
+
+    private void sync(SchedulerTaskSnapshot snapshot) {
+        var run = active.get(UUID.fromString(snapshot.id()));
+        if (run == null) {
+            return;
+        }
+        var state = switch (snapshot.status()) {
+            case QUEUED -> TaskRunState.QUEUED;
+            case RUNNING -> TaskRunState.RUNNING;
+            case PAUSED -> TaskRunState.WAITING;
+            case SUCCESS, PARTIAL -> TaskRunState.SUCCEEDED;
+            case FAILED, EXPIRED -> TaskRunState.FAILED;
+            case CANCELLED -> TaskRunState.CANCELLED;
+        };
+        var progress = snapshot.progress();
+        String message = progress.detail() == null ? progress.phase()
+                : progress.phase() + " " + progress.detail();
+        update(run, state, (int) Math.min(Integer.MAX_VALUE, progress.completed()),
+                Math.clamp(progress.total(), 0, Integer.MAX_VALUE),
+                Objects.requireNonNullElse(snapshot.reason(), message));
+    }
+
+    private void update(TaskRunSnapshot old, TaskRunState state, int done, int total,
+            String message) {
+        if (old.state() == state && old.completedSteps() == done && old.totalSteps() == total
+                && old.message().equals(message)) {
+            return;
+        }
+        var run = new TaskRunSnapshot(old.runId(), old.taskId(), old.taskName(), old.priority(),
+                old.repeating(), state, done, total, message, old.startedAt(), now());
+        if (state == TaskRunState.SUCCEEDED || state == TaskRunState.FAILED
+                || state == TaskRunState.CANCELLED) {
+            active.remove(run.runId());
+            history.addFirst(run);
+            if (history.size() > 50) {
+                history.removeLast();
+            }
+            log(run, TaskActivityLog.Kind.RESULT);
+        } else {
+            active.put(run.runId(), run);
+            log(run, TaskActivityLog.Kind.STAGE);
+        }
+    }
+
+    private void log(TaskRunSnapshot run, TaskActivityLog.Kind kind) {
+        activity.addLast(new TaskActivityLog.Entry(++sequence, run.runId(), run.taskName(),
+                run.updatedAt(), kind, run.state(), run.message(), null));
+        if (activity.size() > 200) {
+            activity.removeFirst();
+        }
+        changed();
+    }
+
+    private void changed() {
+        versions.setActive(!active.isEmpty());
+        versions.changed(SyncVersionTracker.Domain.RUNTIME);
+    }
+
+    public synchronized TaskRunState state(UUID taskId) {
+        return active.values().stream().filter(run -> run.taskId().equals(taskId))
+                .map(TaskRunSnapshot::state).findFirst().orElse(null);
+    }
+
+    public synchronized String status() {
+        return active.isEmpty() ? "IDLE" : "RUNNING";
+    }
+
+    public synchronized RunListResponse runs() {
+        var runs = new ArrayList<>(active.values());
+        runs.addAll(history);
+        var queue = active.values().stream().filter(run -> run.state() == TaskRunState.QUEUED
+                || run.state() == TaskRunState.WAITING).toList();
+        var triggers = new ArrayList<TaskTriggerSnapshot>();
+        deadlines.forEach((trigger, next) -> {
+            var task = scheduled.get(trigger.targetTaskId());
+            boolean busy = state(task.id()) != null;
+            triggers.add(new TaskTriggerSnapshot(trigger.id(), trigger.name(), trigger.type(),
+                    task.id(), task.name(), trigger.priority(),
+                    busy ? TaskTriggerState.RUNNING : TaskTriggerState.IDLE,
+                    busy ? "正在运行" : "等待定时触发", next));
+        });
+        return new RunListResponse(runs, queue, triggers, List.copyOf(activity));
+    }
+
+    public synchronized RunListResponse clearHistory() {
+        history.clear();
+        activity.removeIf(event -> !active.containsKey(event.runId()));
+        changed();
+        return runs();
+    }
+}

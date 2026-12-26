@@ -17,7 +17,10 @@ import dev.stowling.v2.model.AutoClassifyDefinition.Kind;
 import dev.stowling.v2.model.AutoClassifyTaskFactory;
 import dev.stowling.v2.model.TaskSchedule;
 import dev.stowling.v2.model.ContainerCacheRefresh;
-import java.time.Instant;
+import dev.stowling.v2.runtime.TaskRunCoordinator;
+import java.util.function.Consumer;
+import java.util.function.Function;
+import dev.stowling.inventory.WarehouseInventory;
 import dev.stowling.v2.model.CategoryBindingDefinition;
 import dev.stowling.v2.model.CategoryContainerOverrideDefinition;
 import dev.stowling.v2.model.CategoryContainerOverrideMode;
@@ -42,9 +45,6 @@ import dev.stowling.v2.module.TaskModuleCatalog;
 import dev.stowling.v2.runtime.MaterialHistory;
 import dev.stowling.v2.runtime.TaskRunSnapshot;
 import java.time.Instant;
-import dev.stowling.v2.scan.CategoryScanDefinition;
-import dev.stowling.v2.scan.SavedCategoryLayout;
-import dev.stowling.v2.scan.CategoryScanResult;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -57,11 +57,13 @@ import java.util.UUID;
 import java.util.function.Supplier;
 
 public final class V2ControlServiceImpl implements V2ControlService {
-    private dev.stowling.v2.config.StorageSettingsStore storageSettings;
+    private final dev.stowling.v2.config.StorageSettingsStore storageSettings;
     private final ConfigStore configs;
     private java.util.function.Function<String, String> itemIcons = model -> "";
 
-    private final SyncVersionTracker versions = new SyncVersionTracker();
+    private final SyncVersionTracker versions;
+    private final TaskRunCoordinator coordinator;
+    private final Consumer<AppConfig> layout;
     private final MaterialHistory history = new MaterialHistory();
     private final dev.stowling.v2.runtime.TaskDiagnosticLog diagnostics =
             new dev.stowling.v2.runtime.TaskDiagnosticLog();
@@ -70,7 +72,7 @@ public final class V2ControlServiceImpl implements V2ControlService {
     private final String configurationNotice;
     private CoordinateDirectory cachedDirectory;
     private final dev.stowling.v2.scan.CategoryScanDiagnosticLog scanDiagnostics;
-    private java.util.function.Function<Boolean, dev.stowling.inventory.WarehouseInventory> warehouse;
+    private Function<Boolean, WarehouseInventory> warehouse;
 
     private static IllegalStateException unavailable() {
         return new IllegalStateException("任务尚未接入，暂时无法启动");
@@ -119,12 +121,23 @@ public final class V2ControlServiceImpl implements V2ControlService {
             ConfigStore configs,
             Supplier<List<InventoryInfo>> inventory
     ) {
+        this(configs, inventory, null, null, null);
+    }
+
+    public V2ControlServiceImpl(ConfigStore configs, Supplier<List<InventoryInfo>> inventory,
+            dev.stowling.v2.config.StorageSettingsStore storageSettings,
+            TaskRunCoordinator coordinator, Consumer<AppConfig> layout) {
+        this.storageSettings = storageSettings;
+        this.coordinator = coordinator;
+        this.layout = layout;
+        versions = coordinator == null ? new SyncVersionTracker() : coordinator.versions();
         this.configs = Objects.requireNonNull(configs, "configs");
         this.inventory = Objects.requireNonNull(inventory, "inventory");
         scanDiagnostics = new dev.stowling.v2.scan.CategoryScanDiagnosticLog(
                 () -> syncVersions().changed(SyncVersionTracker.Domain.SCANS));
         AppConfig config = configs.read().config();
         configs.trackChanges(syncVersions());
+        configure(config);
         this.configurationNotice = usesUnstackableCompatibility(config)
                 ? "已载入旧版不可堆叠分类设置，可以继续使用已有的储存范围和任务。"
                 : null;
@@ -149,14 +162,17 @@ public final class V2ControlServiceImpl implements V2ControlService {
     public V2ControlServiceImpl(ConfigStore configs,
             Supplier<List<InventoryInfo>> inventory,
             dev.stowling.v2.config.StorageSettingsStore storageSettings) {
-        this(configs, inventory);
-        this.storageSettings = storageSettings;
+        this(configs, inventory, storageSettings, null, null);
     }
 
     public V2ControlServiceImpl(ConfigStore configs, Supplier<List<InventoryInfo>> inventory,
             dev.stowling.v2.config.StorageSettingsStore settings,
-            java.util.function.Function<Boolean, dev.stowling.inventory.WarehouseInventory> warehouse) {
+            Function<Boolean, WarehouseInventory> warehouse) {
         this(configs, inventory, settings);
+        setWarehouse(warehouse);
+    }
+
+    public void setWarehouse(Function<Boolean, WarehouseInventory> warehouse) {
         this.warehouse = Objects.requireNonNull(warehouse);
     }
 
@@ -167,7 +183,8 @@ public final class V2ControlServiceImpl implements V2ControlService {
 
     @Override
     public dev.stowling.inventory.WarehouseInventory warehouseInventory(boolean force) {
-        return warehouse == null ? V2ControlService.super.warehouseInventory() : warehouse.apply(force);
+        return warehouse == null ? V2ControlService.super.warehouseInventory()
+                : warehouse.apply(force);
     }
 
     @Override
@@ -221,7 +238,8 @@ public final class V2ControlServiceImpl implements V2ControlService {
 
     @Override
     public synchronized StatusResponse status() {
-        return new StatusResponse("IDLE", Instant.now(), configurationNotice);
+        String state = coordinator == null ? "IDLE" : coordinator.status();
+        return new StatusResponse(state, Instant.now(), configurationNotice);
     }
 
     @Override
@@ -269,7 +287,7 @@ public final class V2ControlServiceImpl implements V2ControlService {
                         throw new V2ValidationException("仓库正在被引用：" + String.join("、", names));
                     }
                 });
-        return coordinateDirectory(saveSpatialConfig(revision,
+        return coordinateDirectory(save(revision,
                 snapshot.config().withCoordinateCatalog(catalog)));
     }
 
@@ -281,11 +299,14 @@ public final class V2ControlServiceImpl implements V2ControlService {
         var config = snapshot.config();
         var updated = config.coordinateCatalog().place(
                 ref, folderId, beforeRef, config.coordinateBookmarkIds());
-        return coordinateDirectory(saveSpatialConfig(revision, config.withCoordinateCatalog(updated)));
+        return coordinateDirectory(save(revision,
+                config.withCoordinateCatalog(updated)));
     }
 
     private CoordinateDirectory coordinateDirectory(V2ConfigSnapshot snapshot) {
-        if (cachedDirectory != null && cachedDirectory.revision().equals(snapshot.revision())) return cachedDirectory;
+        if (cachedDirectory != null && cachedDirectory.revision().equals(snapshot.revision())) {
+            return cachedDirectory;
+        }
         AppConfig config = snapshot.config();
         var references = new java.util.LinkedHashMap<String, List<String>>();
         config.coordinates().forEach(point -> addReferences(references, config,
@@ -297,7 +318,8 @@ public final class V2ControlServiceImpl implements V2ControlService {
         var catalog = config.coordinateCatalog();
         catalog.warehouses().forEach(warehouse -> addReferences(references, config,
                 ResourceType.WAREHOUSE, warehouse.id()));
-        cachedDirectory = new CoordinateDirectory(snapshot.revision(), config.coordinates(), config.regions(),
+        cachedDirectory = new CoordinateDirectory(snapshot.revision(), config.coordinates(),
+                config.regions(),
                 config.categoryZones(), catalog, Map.copyOf(references));
         return cachedDirectory;
     }
@@ -317,7 +339,9 @@ public final class V2ControlServiceImpl implements V2ControlService {
         }
         names.addAll(warehouseReferences(config, ref));
         names.addAll(remainderReferences(config, ref.encode()));
-        if (!names.isEmpty()) values.put(ref.encode(), names.stream().distinct().toList());
+        if (!names.isEmpty()) {
+            values.put(ref.encode(), names.stream().distinct().toList());
+        }
     }
 
     private static List<String> warehouseReferences(AppConfig config, ResourceReference ref) {
@@ -330,7 +354,8 @@ public final class V2ControlServiceImpl implements V2ControlService {
         return config.autoClassifyTasks().stream().filter(task -> {
             var policy = task.remainderPolicy();
             return ref.equals(policy.unclassifiableDestinationRef())
-                    || (policy.overflowDestinationRefs() != null && policy.overflowDestinationRefs().contains(ref))
+                    || (policy.overflowDestinationRefs() != null
+                            && policy.overflowDestinationRefs().contains(ref))
                     || ref.equals(policy.overflowDestinationRef())
                     || ref.equals(task.overflowDestinationRef());
         }).map(AutoClassifyDefinition::name).toList();
@@ -373,7 +398,7 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 current.config().autoClassifyTasks(),
                 current.config().coordinateCatalog()
         );
-        V2ConfigSnapshot saved = configs.save(current.revision(), updated);
+        V2ConfigSnapshot saved = save(current.revision(), updated);
         return coordinateResponse(saved);
     }
 
@@ -408,7 +433,7 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 current.config().autoClassifyTasks(),
                 current.config().coordinateCatalog()
         );
-        V2ConfigSnapshot saved = configs.save(current.revision(), updated);
+        V2ConfigSnapshot saved = save(current.revision(), updated);
         return coordinateResponse(saved);
     }
 
@@ -442,13 +467,21 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 .toList());
         if (storageSettings != null) {
             var facilities = storageSettings.read().settings();
-            if (facilities.temporaryCoordinateIds().contains(id)) references.add("公共设施·暂存箱");
-            if (facilities.emptyBoxCoordinateIds().contains(id)) references.add("公共设施·空盒供应");
-            if (facilities.overflowCoordinateIds().contains(id)) references.add("公共设施·溢出箱");
+            if (facilities.temporaryCoordinateIds().contains(id)) {
+                references.add("公共设施·暂存箱");
+            }
+            if (facilities.emptyBoxCoordinateIds().contains(id)) {
+                references.add("公共设施·空盒供应");
+            }
+            if (facilities.overflowCoordinateIds().contains(id)) {
+                references.add("公共设施·溢出箱");
+            }
             if (facilities.robotWarehouseCoordinateIds().contains(id)) {
                 references.add("公共设施·机器人仓库");
             }
-            if (id.equals(facilities.fallbackCoordinateId())) references.add("公共设施·后备工位");
+            if (id.equals(facilities.fallbackCoordinateId())) {
+                references.add("公共设施·后备工位");
+            }
         }
         references.addAll(warehouseReferences(current.config(), reference));
         if (!references.isEmpty()) {
@@ -467,7 +500,7 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 current.config().autoClassifyTasks(),
                 current.config().coordinateCatalog().remove(reference.encode())
         );
-        V2ConfigSnapshot saved = configs.save(current.revision(), updated);
+        V2ConfigSnapshot saved = save(current.revision(), updated);
         return coordinateResponse(saved);
     }
 
@@ -482,7 +515,8 @@ public final class V2ControlServiceImpl implements V2ControlService {
     }
 
     @Override
-    public synchronized RegionListResponse createRegion(RegionRequest request, Boolean storageEnabled) {
+    public synchronized RegionListResponse createRegion(RegionRequest request,
+        Boolean storageEnabled) {
         V2ConfigSnapshot current = configs.read();
         List<RegionDefinition> regions =
                 new ArrayList<>(current.config().regions());
@@ -495,10 +529,11 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 request.secondX(),
                 request.secondY(),
                 request.secondZ(),
-                storageEnabled != null ? storageEnabled : RegionDefinition.legacyStorageEnabled(request.storageMode()),
+                storageEnabled != null ? storageEnabled
+                        : RegionDefinition.legacyStorageEnabled(request.storageMode()),
                 request.storageMode()
         ));
-        return regionResponse(saveSpatialConfig(current.revision(), new AppConfig(
+        return regionResponse(save(current.revision(), new AppConfig(
                 AppConfig.CURRENT_SCHEMA_VERSION,
                 current.config().coordinates(),
                 current.config().tasks(),
@@ -522,7 +557,8 @@ public final class V2ControlServiceImpl implements V2ControlService {
         var previous = requireRegion(current.config(), id);
         // A legacy NORMAL update cannot distinguish a functional area from enabled loose storage.
         boolean enabled = storageEnabled != null ? storageEnabled
-                : previous.storageEnabled() || RegionDefinition.legacyStorageEnabled(request.storageMode());
+                : previous.storageEnabled()
+                        || RegionDefinition.legacyStorageEnabled(request.storageMode());
         List<RegionDefinition> regions = current.config().regions().stream()
                 .map(region -> region.id().equals(id)
                         ? new RegionDefinition(
@@ -535,11 +571,12 @@ public final class V2ControlServiceImpl implements V2ControlService {
                                 request.secondY(),
                                 request.secondZ(),
                                 enabled,
-                                request.storageMode() == null ? region.storageMode() : request.storageMode()
+                                request.storageMode() == null ? region.storageMode()
+                                        : request.storageMode()
                         )
                         : region)
                 .toList();
-        return regionResponse(saveSpatialConfig(current.revision(), new AppConfig(
+        return regionResponse(save(current.revision(), new AppConfig(
                 AppConfig.CURRENT_SCHEMA_VERSION,
                 current.config().coordinates(),
                 current.config().tasks(),
@@ -581,8 +618,12 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 .toList());
         if (storageSettings != null) {
             var facilities = storageSettings.read().settings();
-            if (facilities.temporaryRegionIds().contains(id)) references.add("公共设施·暂存区域");
-            if (facilities.overflowRegionIds().contains(id)) references.add("公共设施·溢出区域");
+            if (facilities.temporaryRegionIds().contains(id)) {
+                references.add("公共设施·暂存区域");
+            }
+            if (facilities.overflowRegionIds().contains(id)) {
+                references.add("公共设施·溢出区域");
+            }
             if (facilities.robotWarehouseRegionIds().contains(id)) {
                 references.add("公共设施·机器人仓库");
             }
@@ -596,7 +637,7 @@ public final class V2ControlServiceImpl implements V2ControlService {
                     "region is used by: " + String.join(", ", references)
             );
         }
-        return regionResponse(saveSpatialConfig(current.revision(), new AppConfig(
+        return regionResponse(save(current.revision(), new AppConfig(
                 AppConfig.CURRENT_SCHEMA_VERSION,
                 current.config().coordinates(),
                 current.config().tasks(),
@@ -659,7 +700,7 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 request.scan(), request.supportBlockAssignments(),
                 null, false
         ));
-        return categoryZoneResponse(saveSpatialConfig(
+        return categoryZoneResponse(save(
                 current.revision(),
                 new AppConfig(
                         AppConfig.CURRENT_SCHEMA_VERSION,
@@ -699,13 +740,14 @@ public final class V2ControlServiceImpl implements V2ControlService {
         return categoryZoneResponse(replaceCategoryZone(current, replacement));
     }
 
-    private V2ConfigSnapshot replaceCategoryZone(V2ConfigSnapshot current, CategoryZoneDefinition replacement) {
+    private V2ConfigSnapshot replaceCategoryZone(V2ConfigSnapshot current,
+        CategoryZoneDefinition replacement) {
         List<CategoryZoneDefinition> zones = current.config()
                 .categoryZones()
                 .stream()
                 .map(zone -> zone.id().equals(replacement.id()) ? replacement : zone)
                 .toList();
-        return saveSpatialConfig(
+        return save(
                 current.revision(),
                 new AppConfig(
                         AppConfig.CURRENT_SCHEMA_VERSION,
@@ -751,7 +793,7 @@ public final class V2ControlServiceImpl implements V2ControlService {
                             + "，移除或更换该分类区并保存，再回来删除。"
             );
         }
-        return categoryZoneResponse(saveSpatialConfig(
+        return categoryZoneResponse(save(
                 current.revision(),
                 new AppConfig(
                         AppConfig.CURRENT_SCHEMA_VERSION,
@@ -797,7 +839,7 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 current.config().autoClassifyTasks(),
                 current.config().coordinateCatalog()
         );
-        return taskFolderResponse(configs.save(current.revision(), updated));
+        return taskFolderResponse(save(current.revision(), updated));
     }
 
     @Override
@@ -827,7 +869,7 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 current.config().autoClassifyTasks(),
                 current.config().coordinateCatalog()
         );
-        return taskFolderResponse(configs.save(current.revision(), updated));
+        return taskFolderResponse(save(current.revision(), updated));
     }
 
     @Override
@@ -856,7 +898,7 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 current.config().autoClassifyTasks(),
                 current.config().coordinateCatalog()
         );
-        return taskFolderResponse(configs.save(current.revision(), updated));
+        return taskFolderResponse(save(current.revision(), updated));
     }
 
     @Override
@@ -900,7 +942,7 @@ public final class V2ControlServiceImpl implements V2ControlService {
         AppConfig updated = new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION, config.coordinates(),
                 tasks, config.regions(), config.categoryZones(), triggers, config.taskFolders(),
                 config.autoClassifyTasks(), config.coordinateCatalog());
-        V2ConfigSnapshot saved = configs.save(current.revision(), updated);
+        V2ConfigSnapshot saved = save(current.revision(), updated);
         return autoEatResponse(saved, task.id());
     }
 
@@ -910,7 +952,9 @@ public final class V2ControlServiceImpl implements V2ControlService {
     ) {
         V2ConfigSnapshot current = configs.read();
         requireRevision(current, request.revision());
-        if (enabled) throw unavailable();
+        if (enabled) {
+            throw unavailable();
+        }
         if (!requireAutoEat(current, id).settings().enabled()) {
             return autoEatResponse(current, id);
         }
@@ -923,12 +967,13 @@ public final class V2ControlServiceImpl implements V2ControlService {
         AppConfig updated = new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION, config.coordinates(),
                 config.tasks(), config.regions(), config.categoryZones(), triggers,
                 config.taskFolders(), config.autoClassifyTasks(), config.coordinateCatalog());
-        V2ConfigSnapshot saved = configs.save(current.revision(), updated);
+        V2ConfigSnapshot saved = save(current.revision(), updated);
         return autoEatResponse(saved, id);
     }
 
     @Override
-    public synchronized AutoEatTaskListResponse deleteAutoEatTask(UUID id, RevisionRequest request) {
+    public synchronized AutoEatTaskListResponse deleteAutoEatTask(UUID id,
+        RevisionRequest request) {
         V2ConfigSnapshot current = configs.read();
         requireRevision(current, request.revision());
         requireAutoEat(current, id);
@@ -1025,7 +1070,7 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 definitions,
                 current.config().coordinateCatalog()
         );
-        V2ConfigSnapshot saved = configs.save(current.revision(), updated);
+        V2ConfigSnapshot saved = save(current.revision(), updated);
         return new AutoClassifyTaskResponse(
                 saved.revision(),
                 autoView(definition, saved.config())
@@ -1072,7 +1117,8 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 request.collectionPriority(),
                 overflowEnabled(request.overflowEnabled(), request.overflowDestinationRef(),
                         existing.overflowEnabled()),
-                request.cleanupPolicy() == null ? existing.cleanupPolicy() : request.cleanupPolicy(),
+                request.cleanupPolicy() == null ? existing.cleanupPolicy()
+                        : request.cleanupPolicy(),
                 request.overflowDestinationRef() == null ? existing.overflowDestinationRef()
                         : request.overflowDestinationRef(),
                 request.cachePolicy() == null ? existing.cachePolicy() : request.cachePolicy(),
@@ -1087,9 +1133,11 @@ public final class V2ControlServiceImpl implements V2ControlService {
                         ? existing.robotWarehouseMixedBoxes()
                         : request.robotWarehouseMixedBoxes(),
                 request.packingRecoveryStandBeforePlaceEnabled() == null
-                        ? existing.packingRecoveryStandBeforePlaceEnabled() : request.packingRecoveryStandBeforePlaceEnabled(),
+                        ? existing.packingRecoveryStandBeforePlaceEnabled()
+                                : request.packingRecoveryStandBeforePlaceEnabled(),
                 request.sourceBoxPreprocessingEnabled() == null
-                        ? existing.sourceBoxPreprocessingEnabled() : request.sourceBoxPreprocessingEnabled()
+                        ? existing.sourceBoxPreprocessingEnabled()
+                                : request.sourceBoxPreprocessingEnabled()
         );
         Set<UUID> oldTaskIds = AutoClassifyTaskFactory.ownedTaskIds(
                 List.of(existing)
@@ -1129,7 +1177,7 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 definitions,
                 current.config().coordinateCatalog()
         );
-        V2ConfigSnapshot saved = configs.save(current.revision(), updated);
+        V2ConfigSnapshot saved = save(current.revision(), updated);
         return new AutoClassifyTaskResponse(
                 saved.revision(),
                 autoView(replacement, saved.config())
@@ -1181,7 +1229,7 @@ public final class V2ControlServiceImpl implements V2ControlService {
                         .toList(),
                         current.config().coordinateCatalog()
         );
-        V2ConfigSnapshot saved = configs.save(current.revision(), updated);
+        V2ConfigSnapshot saved = save(current.revision(), updated);
         return new AutoClassifyTaskResponse(
                 saved.revision(),
                 autoView(disabled, saved.config())
@@ -1223,7 +1271,7 @@ public final class V2ControlServiceImpl implements V2ControlService {
                         .toList(),
                         current.config().coordinateCatalog()
         );
-        V2ConfigSnapshot saved = configs.save(current.revision(), updated);
+        V2ConfigSnapshot saved = save(current.revision(), updated);
         return new AutoClassifyTaskResponse(
                 saved.revision(),
                 autoView(withEnabled(existing, false), saved.config())
@@ -1294,7 +1342,7 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 current.config().autoClassifyTasks(),
                 current.config().coordinateCatalog()
         );
-        V2ConfigSnapshot saved = configs.save(current.revision(), updated);
+        V2ConfigSnapshot saved = save(current.revision(), updated);
         TaskListResponse response = taskResponse(saved);
         return new TaskListResponse(
                 response.revision(),
@@ -1325,7 +1373,8 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 request.defaultInterruptionFlow(),
                 request.requeueAfterInterruption(),
                 request.folderId(),
-                request.cleanupPolicy() == null ? existing.cleanupPolicy() : request.cleanupPolicy(),
+                request.cleanupPolicy() == null ? existing.cleanupPolicy()
+                        : request.cleanupPolicy(),
                 existing.autoEatOptions(),
                 existing.lastRestockResult()
         );
@@ -1344,7 +1393,7 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 current.config().autoClassifyTasks(),
                 current.config().coordinateCatalog()
         );
-        V2ConfigSnapshot saved = configs.save(current.revision(), updated);
+        V2ConfigSnapshot saved = save(current.revision(), updated);
         return taskResponse(saved);
     }
 
@@ -1388,10 +1437,19 @@ public final class V2ControlServiceImpl implements V2ControlService {
             throw new V2NotFoundException("刷新缓存或自动合成补货任务不存在");
         }
 
-        if (enabled) throw unavailable();
+        if (coordinator == null || !ContainerCacheRefresh.isManualTask(task)) {
+            throw unavailable();
+        }
         TaskTriggerDefinition trigger = scheduleForTask(config, id);
+        if (enabled && trigger == null) {
+            var run = coordinator.submit(config, task, null);
+            return new RefreshTaskRunResponse(snapshot.revision(), false, run.state(), null);
+        }
         if (trigger != null && trigger.enabled() != enabled) {
             TaskSchedule schedule = trigger.schedule();
+            if (enabled) {
+                schedule = schedule.activate(null, coordinator.now());
+            }
             var replacement = TaskTriggerDefinition.scheduled(trigger.id(), trigger.name(), id,
                     schedule, enabled);
             List<TaskTriggerDefinition> triggers = config.triggers().stream()
@@ -1400,9 +1458,13 @@ public final class V2ControlServiceImpl implements V2ControlService {
                     config.coordinates(), config.tasks(), config.regions(), config.categoryZones(),
                     triggers, config.taskFolders(), config.autoClassifyTasks(),
                     config.coordinateCatalog());
-            snapshot = configs.save(snapshot.revision(), updated);
+            snapshot = save(snapshot.revision(), updated);
         }
-        return new RefreshTaskRunResponse(snapshot.revision(), false, null, null);
+        if (!enabled) {
+            coordinator.cancelTask(id);
+        }
+        return new RefreshTaskRunResponse(snapshot.revision(), enabled, coordinator.state(id),
+                coordinator.nextAt(id));
     }
 
     @Override
@@ -1444,7 +1506,7 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 current.config().autoClassifyTasks(),
                 current.config().coordinateCatalog()
         );
-        V2ConfigSnapshot saved = configs.save(current.revision(), updated);
+        V2ConfigSnapshot saved = save(current.revision(), updated);
         return taskResponse(saved);
     }
 
@@ -1491,7 +1553,7 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 current.config().autoClassifyTasks(),
                 current.config().coordinateCatalog()
         );
-        V2ConfigSnapshot saved = configs.save(current.revision(), updated);
+        V2ConfigSnapshot saved = save(current.revision(), updated);
         return taskTriggerResponse(saved);
     }
 
@@ -1539,7 +1601,7 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 current.config().autoClassifyTasks(),
                 current.config().coordinateCatalog()
         );
-        V2ConfigSnapshot saved = configs.save(current.revision(), updated);
+        V2ConfigSnapshot saved = save(current.revision(), updated);
         return taskTriggerResponse(saved);
     }
 
@@ -1564,7 +1626,7 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 current.config().autoClassifyTasks(),
                 current.config().coordinateCatalog()
         );
-        V2ConfigSnapshot saved = configs.save(current.revision(), updated);
+        V2ConfigSnapshot saved = save(current.revision(), updated);
         return taskTriggerResponse(saved);
     }
 
@@ -1579,13 +1641,16 @@ public final class V2ControlServiceImpl implements V2ControlService {
             TaskPriority priorityOverride
     ) {
         V2ConfigSnapshot current = configs.read();
-        requireTask(current.config(), id);
-        throw unavailable();
+        var task = requireTask(current.config(), id);
+        if (coordinator == null || !ContainerCacheRefresh.isManualTask(task)) {
+            throw unavailable();
+        }
+        return coordinator.submit(current.config(), task, priorityOverride);
     }
 
     @Override
     public RunListResponse taskRuns() {
-        return new RunListResponse(List.of());
+        return coordinator == null ? new RunListResponse(List.of()) : coordinator.runs();
     }
 
     public MaterialHistory materialHistory() {
@@ -1599,7 +1664,7 @@ public final class V2ControlServiceImpl implements V2ControlService {
 
     @Override
     public RunListResponse clearTaskRunHistory() {
-        return taskRuns();
+        return coordinator == null ? taskRuns() : coordinator.clearHistory();
     }
 
     @Override
@@ -1635,12 +1700,18 @@ public final class V2ControlServiceImpl implements V2ControlService {
 
     @Override
     public void cancelRun(UUID runId) {
-        throw new dev.stowling.v2.runtime.TaskRunNotFoundException();
+        if (coordinator == null) {
+            throw new dev.stowling.v2.runtime.TaskRunNotFoundException();
+        }
+        coordinator.cancel(runId, false);
     }
 
     @Override
     public void forceStopRun(UUID runId) {
-        throw new dev.stowling.v2.runtime.TaskRunNotFoundException();
+        if (coordinator == null) {
+            throw new dev.stowling.v2.runtime.TaskRunNotFoundException();
+        }
+        coordinator.cancel(runId, true);
     }
 
     @Override
@@ -1793,9 +1864,15 @@ public final class V2ControlServiceImpl implements V2ControlService {
     }
 
     private static String autoTaskName(String name, Kind kind) {
-        if (name != null && !name.isBlank()) return name;
-        if (kind == Kind.PICKUP) return "掉落物拾取";
-        if (kind == Kind.CLASSIFICATION) return "分类";
+        if (name != null && !name.isBlank()) {
+            return name;
+        }
+        if (kind == Kind.PICKUP) {
+            return "掉落物拾取";
+        }
+        if (kind == Kind.CLASSIFICATION) {
+            return "分类";
+        }
         return "自动分类";
     }
 
@@ -1915,9 +1992,19 @@ public final class V2ControlServiceImpl implements V2ControlService {
         );
     }
 
-    private V2ConfigSnapshot saveSpatialConfig(String revision, AppConfig config) {
-        V2ConfigSnapshot saved = configs.save(revision, config);
+    private V2ConfigSnapshot save(String revision, AppConfig config) {
+        var saved = configs.save(revision, config);
+        configure(saved.config());
         return saved;
+    }
+
+    private void configure(AppConfig config) {
+        if (layout != null) {
+            layout.accept(config);
+        }
+        if (coordinator != null) {
+            coordinator.configure(config);
+        }
     }
 
     private static RegionListResponse regionResponse(V2ConfigSnapshot snapshot) {
@@ -2087,12 +2174,14 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 throw new V2ValidationException("扫描配置不能混用自动铺满或应用到不同总选区");
             }
             var priorTemplates = existing != null && existing.scan() != null
-                    ? dev.stowling.v2.scan.CategoryRescan.defaultsForSave(existing.scan(), requestedScan)
+                    ? dev.stowling.v2.scan.CategoryRescan.defaultsForSave(existing.scan(),
+                            requestedScan)
                     : List.<CategoryBindingDefinition>of();
             var templates = bindings(requestedBindings, priorTemplates, options);
             dev.stowling.v2.scan.CategoryScanResult result;
             try {
-                result = existing == null || reverifyScanOnSave || !assignments.equals(existing.supportBlockAssignments()) ? null
+                result = existing == null || reverifyScanOnSave
+                        || !assignments.equals(existing.supportBlockAssignments()) ? null
                         : dev.stowling.v2.scan.SavedCategoryLayout.reuseVerifiedSlices(
                                 existing.scan(), existing.categoryOptions(),
                                 requestedScan, templates, options);
@@ -2215,11 +2304,15 @@ public final class V2ControlServiceImpl implements V2ControlService {
                     : existingBinding != null && existingBinding.optionsEnabled();
             var independent = binding.categoryOptions() != null ? binding.categoryOptions()
                     : existingBinding == null ? null : existingBinding.categoryOptions();
-            if (enabled && independent == null) independent = globalOptions;
+            if (enabled && independent == null) {
+                independent = globalOptions;
+            }
             var effective = enabled ? independent : globalOptions;
             boolean unstackable = globalOptions != null
                     && "unstackable".equals(globalOptions.recognitionMode());
-            if (!unstackable && effective != null) effective.validateActiveRules();
+            if (!unstackable && effective != null) {
+                effective.validateActiveRules();
+            }
             String ruleId = unstackable ? CategoryRuleRegistry.UNSTACKABLE
                     : effective == null ? binding.ruleId() : effective.ruleId();
             if (!unstackable && globalOptions != null

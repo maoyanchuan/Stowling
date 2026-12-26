@@ -24,6 +24,15 @@ import dev.stowling.v2.model.TaskSchedule;
 import dev.stowling.v2.model.TaskStepKind;
 import dev.stowling.v2.model.TaskTriggerDefinition;
 import dev.stowling.v2.model.TaskTriggerType;
+import com.stowling.modules.scheduler.SchedulerState;
+import com.stowling.modules.scheduler.SchedulerSubmissionResult;
+import dev.stowling.v2.model.AppConfig;
+import dev.stowling.v2.model.TaskDefinition;
+import dev.stowling.v2.runtime.TaskRunCoordinator;
+import dev.stowling.v2.runtime.TaskRunSnapshot;
+import dev.stowling.v2.runtime.TaskRunState;
+import dev.stowling.v2.runtime.TaskSchedulerPort;
+import java.time.Clock;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -49,7 +58,8 @@ class V2ControlServiceImplTest {
                         "DIRECT_BLOCK_ID", List.of(), List.of())))).categoryZones().getFirst();
         var steps = List.of(new TaskStepRequest(null, "AUTO_CRAFT_RESTOCK", Map.of(
                 "targetRefs", "[\"category-zone:" + zone.id() + "\"]",
-                "sources", "[{\"kind\":\"CHEST\",\"ref\":\"coordinate:" + createPoint(service, "原料箱").id() + "\"}]",
+                "sources", "[{\"kind\":\"CHEST\",\"ref\":\"coordinate:"
+                        + createPoint(service, "原料箱").id() + "\"}]",
                 "emptyBoxSourceRef", "coordinate:" + createPoint(service, "空盒箱").id(),
                 "craftingTableRef", "coordinate:" + point.id())));
         var daily = new TaskSchedule(TaskSchedule.Mode.DAILY, "04:00", "Asia/Shanghai", null, null);
@@ -60,7 +70,8 @@ class V2ControlServiceImplTest {
         var rule = new ConfigStore(path).loadOrReset().config().triggers().getFirst();
         var hourly = new TaskSchedule(TaskSchedule.Mode.INTERVAL, null, null, 60, null);
         var updated = service.updateTask(saved.taskId(), new TaskUpdateRequest(saved.revision(),
-                "补货", TaskPriority.NORMAL, false, steps, null, null, false, false, null, null, hourly));
+                "补货", TaskPriority.NORMAL, false, steps, null, null, false,
+                        false, null, null, hourly));
         var rules = new ConfigStore(path).loadOrReset().config().triggers();
         assertEquals(1, rules.size());
         assertEquals(rule.id(), rules.getFirst().id());
@@ -82,12 +93,15 @@ class V2ControlServiceImplTest {
         var pickup = service.createAutoClassifyTask(new AutoClassifyTaskRequest("拾取", false,
                 null, null, new AutoClassifyDetectionRequest(point, 8), point, List.of(),
                 TaskPriority.NORMAL, null, null, null, null, Kind.PICKUP, null));
-        var json = com.google.gson.JsonParser.parseString(java.nio.file.Files.readString(path)).getAsJsonObject();
-        json.getAsJsonArray("autoClassifyTasks").get(0).getAsJsonObject().addProperty("collectionPriority", priority);
+        var json = com.google.gson.JsonParser.parseString(java.nio.file.Files.readString(path))
+                .getAsJsonObject();
+        json.getAsJsonArray("autoClassifyTasks").get(0).getAsJsonObject()
+                .addProperty("collectionPriority", priority);
         json.getAsJsonArray("tasks").get(0).getAsJsonObject().addProperty("priority", priority);
         java.nio.file.Files.writeString(path, json.toString());
         var loaded = new ConfigStore(path).loadOrReset().config();
-        assertEquals(TaskPriority.NORMAL, loaded.autoClassifyTasks().getFirst().collectionPriority());
+        assertEquals(TaskPriority.NORMAL,
+                loaded.autoClassifyTasks().getFirst().collectionPriority());
         assertEquals(TaskPriority.valueOf(priority), loaded.tasks().getFirst().priority());
     }
 
@@ -188,7 +202,8 @@ class V2ControlServiceImplTest {
         assertEquals(updated.item().id(), restored.id());
         String response = gson.toJson(updated.item());
         for (String field : List.of("sameCategoryBoxBatching", "classificationBaselineEnabled",
-                "classificationFullTargetHandoffEnabled", "classificationPartialCacheOnDemandEnabled",
+                "classificationFullTargetHandoffEnabled",
+                        "classificationPartialCacheOnDemandEnabled",
                 "classificationCachedEmptyBoxSettlementEnabled")) {
             assertFalse(response.contains(field));
         }
@@ -208,7 +223,8 @@ class V2ControlServiceImplTest {
         assertEquals(TaskPriority.NORMAL, service.tasks().tasks().getFirst().priority());
         assertEquals(TaskPriority.NORMAL, service.taskTriggers().triggers().getFirst().priority());
 
-        assertThrows(IllegalStateException.class, () -> service.setAutoEatListening(created.taskId(),
+        assertThrows(IllegalStateException.class,
+                () -> service.setAutoEatListening(created.taskId(),
                 new RevisionRequest(created.revision()), true));
         var disabled = new AutoEatTask.Settings("Meal", "minecraft:bread", chest.id(), 15, 3,
                 false, TaskPriority.BACKGROUND, false, 17);
@@ -279,7 +295,8 @@ class V2ControlServiceImplTest {
                 .map(Object::toString).toList());
         var action = config.tasks().stream().filter(task -> task.id().equals(saved.item().id()))
                 .findFirst().orElseThrow().steps().getFirst();
-        assertEquals("[\"" + b + "\",\"" + a + "\"]", areas.resolve(action).parameters().get("targetRefs"));
+        assertEquals("[\"" + b + "\",\"" + a + "\"]",
+                areas.resolve(action).parameters().get("targetRefs"));
     }
 
     @ParameterizedTest
@@ -295,12 +312,14 @@ class V2ControlServiceImplTest {
                         11, 64, 0, 11, 64, 0, "DIRECT_BLOCK_ID", List.of(), List.of()))))
                 .categoryZones().getFirst();
         var organize = service.createTask(new TaskRequest("整理异常箱", List.of(
-                new TaskStepRequest(null, "ORGANIZE_CATEGORY_ZONES", Map.of("allZones", "true", "cachedOnly", "true")))));
+                new TaskStepRequest(null, "ORGANIZE_CATEGORY_ZONES",
+                        Map.of("allZones", "true", "cachedOnly", "true")))));
         String ref = "task:" + organize.taskId();
         var saved = service.createAutoClassifyTask(new AutoClassifyTaskRequest(
                 "分类", false, null, null, null, "coordinate:" + point.id(),
                 List.of(new AutoClassifyAreaRequest("category-zone:" + zone.id())),
-                TaskPriority.NORMAL, null, null, null, null, Kind.CLASSIFICATION, ref, 17, enabled));
+                TaskPriority.NORMAL, null, null, null, null,
+                        Kind.CLASSIFICATION, ref, 17, enabled));
         var config = new ConfigStore(path).loadOrReset().config();
         var settings = config.autoClassifyTasks().getFirst();
         assertEquals(ref, settings.followUpTaskRef());
@@ -309,10 +328,13 @@ class V2ControlServiceImplTest {
         var steps = config.tasks().stream().filter(task -> task.id().equals(saved.item().id()))
                 .findFirst().orElseThrow().steps();
         assertEquals(1, steps.size());
-        assertEquals(enabled ? ref : null, steps.getFirst().parameters().get(ConfigValidator.TASK_REF));
-        assertEquals(enabled ? "17" : null, steps.getFirst().parameters().get(ConfigValidator.CREATE_DELAY_SECONDS));
+        assertEquals(enabled ? ref : null,
+                steps.getFirst().parameters().get(ConfigValidator.TASK_REF));
+        assertEquals(enabled ? "17" : null,
+                steps.getFirst().parameters().get(ConfigValidator.CREATE_DELAY_SECONDS));
         var error = assertThrows(V2ValidationException.class, () -> service.createAutoClassifyTask(
-                new AutoClassifyTaskRequest("另一项分类", false, null, null, null, "coordinate:" + point.id(),
+                new AutoClassifyTaskRequest("另一项分类", false, null, null, null,
+                        "coordinate:" + point.id(),
                         List.of(new AutoClassifyAreaRequest("category-zone:" + zone.id())),
                         TaskPriority.NORMAL, null, null, null, null, Kind.CLASSIFICATION,
                         "task:" + saved.item().id(), 0, true)));
@@ -349,7 +371,8 @@ class V2ControlServiceImplTest {
         assertEquals(6, pickup.item().detection().intervalSeconds());
         assertEquals(45, pickup.item().followUpDelaySeconds());
 
-        assertThrows(IllegalStateException.class, () -> service.startAutoClassifyTask(pickup.item().id(),
+        assertThrows(IllegalStateException.class,
+                () -> service.startAutoClassifyTask(pickup.item().id(),
                 new RevisionRequest(pickup.revision())));
         assertTrue(service.taskRuns().queue().isEmpty());
     }
@@ -400,7 +423,8 @@ class V2ControlServiceImplTest {
         var moved = service.placeCoordinateBookmark(sorted.revision(), regionRef, folderId, null);
         var grouped = service.placeCoordinateBookmark(
                 moved.revision(), pointRef, folderId, regionRef);
-        assertEquals(Map.of(pointRef, folderId, regionRef, folderId), grouped.catalog().placements());
+        assertEquals(Map.of(pointRef, folderId, regionRef, folderId),
+                grouped.catalog().placements());
         assertEquals(List.of(folderRef, pointRef, regionRef), grouped.catalog().order());
         assertThrows(IllegalArgumentException.class, () -> service.placeCoordinateBookmark(
                 grouped.revision(), folderRef, folderId, regionRef));
@@ -454,11 +478,11 @@ class V2ControlServiceImplTest {
     }
 
     @Test
-    void rejectsScheduledStartWithoutEnablingOrChangingTheRevision() {
+    void enablesAnchoredScheduleAndDisablesItAgain() {
         Path path = directory.resolve("refresh-schedule.json");
         ConfigStore store = new ConfigStore(path);
         store.loadOrReset();
-        var service = new V2ControlServiceImpl(store, List::of);
+        var service = refreshService(store, false);
         var region = service.createRegion(new RegionRequest("Stock", 0, 64, 0, 3, 64, 3))
                 .regions().getFirst();
         var steps = List.of(new TaskStepRequest(null, "REFRESH_CONTAINER_CACHE",
@@ -471,10 +495,19 @@ class V2ControlServiceImplTest {
         assertTrue(created.enabledSchedules().isEmpty());
         assertTrue(service.taskRuns().triggers().isEmpty());
 
-        assertThrows(IllegalStateException.class, () ->
-                service.setRefreshTaskRunning(id, new RevisionRequest(created.revision()), true));
-        assertEquals(created.revision(), service.tasks().revision());
-        assertTrue(service.tasks().enabledSchedules().isEmpty());
+        var started = service.setRefreshTaskRunning(id, new RevisionRequest(created.revision()),
+                true);
+        assertTrue(started.scheduleEnabled());
+        var anchor = service.tasks().schedules().get(id).anchorEpochSecond();
+        assertNotNull(anchor);
+        assertEquals(java.time.Instant.ofEpochSecond(anchor + 3600), started.nextAt());
+        assertEquals(started.nextAt(), service.taskRuns().triggers().getFirst().nextAt());
+        var stopped = service.setRefreshTaskRunning(id, new RevisionRequest(started.revision()),
+                false);
+        assertFalse(stopped.scheduleEnabled());
+        assertNull(stopped.nextAt());
+        assertTrue(store.read().config().triggers().stream().noneMatch(
+                TaskTriggerDefinition::enabled));
     }
 
     @Test
@@ -483,15 +516,18 @@ class V2ControlServiceImplTest {
         var revision = service.tasks().revision();
         assertFalse(service.playerInventory().available());
         assertEquals("UNAVAILABLE", service.warehouseInventory(true).state());
-        assertThrows(IllegalStateException.class, () -> service.setPlayerInventoryLocked("", 0, true));
+        assertThrows(IllegalStateException.class,
+                () -> service.setPlayerInventoryLocked("", 0, true));
         assertThrows(IllegalStateException.class, () -> service.scanCategoryZone(
                 new dev.stowling.v2.model.AreaBounds(0, 0, 0, 1, 1, 1), null, null));
         assertEquals(revision, service.tasks().revision());
     }
 
     @Test
-    void manualRefreshDoesNotCreateARun() {
-        var service = service();
+    void manualRefreshNeedsWorldAndQueuesStartAndStop() {
+        var store = new ConfigStore(directory.resolve("manual.json"));
+        store.loadOrReset();
+        var service = refreshService(store, false);
         var region = service.createRegion(new RegionRequest("Stock", 0, 64, 0, 3, 64, 3))
                 .regions().getFirst();
         var steps = List.of(new TaskStepRequest(null, "REFRESH_CONTAINER_CACHE",
@@ -500,9 +536,45 @@ class V2ControlServiceImplTest {
         UUID id = created.taskId();
         var request = new RevisionRequest(created.revision());
 
-        assertThrows(IllegalStateException.class, () -> service.setRefreshTaskRunning(id, request, true));
+        var failure = assertThrows(IllegalStateException.class,
+                () -> service.setRefreshTaskRunning(id, request, true));
+        assertEquals("请先进入游戏世界后再启动刷新缓存任务", failure.getMessage());
         assertTrue(service.taskRuns().runs().isEmpty());
-        assertTrue(service.taskRuns().queue().isEmpty());
+        var online = refreshService(store, true);
+        var started = online.setRefreshTaskRunning(id, request, true);
+        assertFalse(started.scheduleEnabled());
+        assertNull(started.nextAt());
+        assertEquals(TaskRunState.QUEUED, started.runState());
+        var run = online.runTask(id, TaskPriority.URGENT);
+        assertEquals(TaskPriority.URGENT, run.priority());
+        assertEquals(2, online.taskRuns().queue().size());
+        var stopped = online.setRefreshTaskRunning(id, request, false);
+        assertEquals(TaskRunState.INTERRUPTING, stopped.runState());
+        assertTrue(online.taskRuns().runs().stream()
+                .allMatch(item -> item.state() == TaskRunState.INTERRUPTING));
+    }
+
+    private static V2ControlServiceImpl refreshService(ConfigStore store, boolean inWorld) {
+        var port = new TaskSchedulerPort() {
+            @Override
+            public SchedulerSubmissionResult submit(AppConfig config, TaskDefinition task,
+                    TaskRunSnapshot run) {
+                throw new AssertionError("提交必须等待客户端推进");
+            }
+
+            @Override
+            public void cancel(UUID runId) {
+                throw new AssertionError("取消必须等待客户端推进");
+            }
+
+            @Override
+            public SchedulerState advance() {
+                throw new AssertionError("只有客户端能推进调度器");
+            }
+        };
+        var runs = new TaskRunCoordinator(port, () -> inWorld, Clock.systemUTC(),
+                new SyncVersionTracker());
+        return new V2ControlServiceImpl(store, List::of, null, runs, null);
     }
 
     @Test

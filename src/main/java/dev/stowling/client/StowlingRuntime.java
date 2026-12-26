@@ -3,11 +3,7 @@ package dev.stowling.client;
 import dev.stowling.Stowling;
 import dev.stowling.client.interaction.MinecraftClientActionScheduler;
 import dev.stowling.client.menu.MenuLitematicaSnapshot;
-import dev.stowling.control.InventoryInfo;
-import dev.stowling.control.InventoryItemInfo;
-import dev.stowling.persistence.SqliteInventoryRepository;
-import dev.stowling.persistence.StoredInventorySnapshot;
-import dev.stowling.persistence.StowlingDatabase;
+import dev.stowling.client.modules.StowlingModuleRuntime;
 import dev.stowling.v2.api.V2ControlServer;
 import dev.stowling.v2.api.WebPanel;
 import dev.stowling.v2.config.StartupConfiguration;
@@ -23,6 +19,7 @@ import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
 
 public final class StowlingRuntime implements AutoCloseable {
+    private StowlingModuleRuntime modules;
     private final WebPanel panel;
     private final V2ControlService controls;
     private final Supplier<AreaBounds> litematicaReader;
@@ -59,15 +56,14 @@ public final class StowlingRuntime implements AutoCloseable {
         var configs = configuration.configs();
         var storageSettings = configuration.storageSettings();
 
-        StowlingDatabase database = new StowlingDatabase(
-                configDirectory.resolve("stowling.db")
-        );
-        database.ensureMigrated();
-        SqliteInventoryRepository inventories = new SqliteInventoryRepository(database);
-
-        var service = new V2ControlServiceImpl(configs, () -> inventory(inventories), storageSettings);
-        service.setItemIcons(model -> dev.stowling.client.automation.ItemIconService.SHARED.request(model).join());
-        service.materialHistory().configure(configDirectory.resolve("stowling-material-history.json"),
+        var modules = new StowlingModuleRuntime(minecraft);
+        var service = new V2ControlServiceImpl(configs, modules::inventory, storageSettings,
+                modules.coordinator(), modules::configure);
+        service.setWarehouse(modules::warehouse);
+        service.setItemIcons(model -> dev.stowling.client.automation.ItemIconService.SHARED
+                .request(model).join());
+        var historyFile = configDirectory.resolve("stowling-material-history.json");
+        service.materialHistory().configure(historyFile,
                 () -> dev.stowling.client.automation.MaterialCatalog.currentScope(minecraft));
         var scheduler = new MinecraftClientActionScheduler(minecraft);
         Supplier<AreaBounds> litematicaReader = FabricLoader.getInstance().isModLoaded("litematica")
@@ -79,8 +75,17 @@ public final class StowlingRuntime implements AutoCloseable {
             }
             return server;
         });
-        return new StowlingRuntime(service, panel, litematicaReader,
-                configuration.issues(), List.of(httpShutdown(panel)));
+        var stop = new ClientShutdownSequence.ShutdownStep("modules", modules::close);
+        var runtime = new StowlingRuntime(service, panel, litematicaReader,
+                configuration.issues(), List.of(stop, httpShutdown(panel)));
+        runtime.modules = modules;
+        return runtime;
+    }
+
+    public void tick() {
+        if (modules != null) {
+            modules.tick();
+        }
     }
 
     WebPanel webPanel() {
@@ -123,29 +128,4 @@ public final class StowlingRuntime implements AutoCloseable {
         return new ClientShutdownSequence.ShutdownStep("HTTP server", panel::close);
     }
 
-    private static List<InventoryInfo> inventory(
-            SqliteInventoryRepository inventories
-    ) {
-        return inventories.findAllSnapshots().stream()
-                .map(StowlingRuntime::inventoryInfo)
-                .toList();
-    }
-
-    private static InventoryInfo inventoryInfo(StoredInventorySnapshot stored) {
-        var snapshot = stored.snapshot();
-        return new InventoryInfo(
-                snapshot.sourceId(),
-                snapshot.containerId(),
-                snapshot.dimension(),
-                snapshot.capturedAt(),
-                snapshot.freshness().name(),
-                snapshot.items().stream()
-                        .map(item -> new InventoryItemInfo(
-                                item.itemId(),
-                                item.count(),
-                                item.kind().name()
-                        ))
-                        .toList()
-        );
-    }
 }

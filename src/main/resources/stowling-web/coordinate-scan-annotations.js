@@ -40,6 +40,7 @@
         const inspector = figure.querySelector(".station-inspector");
         const toolbar = figure.querySelector(".area-toolbar");
         const footer = figure.querySelector(".classic-footer");
+        const bottomHost = figure.querySelector(".classic-bottom-bar") || figure;
         const modes = figure.querySelectorAll("[data-canvas-mode]");
         const layer = svgNode("g", {class: "area-layer"});
         const surface = svgNode("rect", {fill: "transparent", width: "100%", height: "100%"});
@@ -49,7 +50,7 @@
         const status = html("p");
         status.className = "area-help";
         status.setAttribute("role", "status");
-        figure.append(status);
+        bottomHost.append(status);
         let mode = "blocks";
         let showOthers = false;
         let placing = false;
@@ -134,12 +135,27 @@
             const current = mode === "areas" && groupId === group.id && kind === tool;
             const g = svgNode("g", {"data-area": kind, "data-group": group.id,
                 class: highlighted ? "active" : "muted"});
-            const rect = svgNode("rect", {x: x + 1, y: y + 1, width: w - 2, height: h - 2});
+            const rect = svgNode("rect", {x: x + 1, y: y + 1, width: w - 2, height: h - 2, rx: 3});
             g.append(rect);
             if (highlighted) {
-                const label = svgNode("text", {x: x + 3, y: groupNumber && kind === "storage" ? y + h - 3 : y + 10,
-                    "pointer-events": "none"});
-                label.textContent = groupNumber ? groupNumber + (kind === "marker" ? "识" : "储") : titles[kind];
+                const badgeText = groupNumber
+                    ? groupNumber + (kind === "marker" ? "识" : "储")
+                    : (kind === "marker" ? "识" : "储");
+                const pillW = Math.max(15, badgeText.length * 7.5 + 4);
+                const pillH = 11;
+                const pillX = x + 2.5;
+                const pillY = kind === "marker" ? Math.max(y + 2, y + h - pillH - 2) : y + 2;
+                g.append(svgNode("rect", {
+                    class: "area-badge-bg",
+                    x: pillX, y: pillY, width: pillW, height: pillH, rx: 2.8,
+                    "pointer-events": "none"
+                }));
+                const label = svgNode("text", {
+                    class: "area-badge-text",
+                    x: pillX + pillW / 2, y: pillY + 8.3,
+                    "text-anchor": "middle", "pointer-events": "none"
+                });
+                label.textContent = badgeText;
                 g.append(label);
             }
             if (current) {
@@ -147,7 +163,7 @@
                 for (const [corner, cx, cy] of [["nw", x, y], ["ne", x + w, y],
                     ["sw", x, y + h], ["se", x + w, y + h]]) {
                     g.append(svgNode("rect", {class: "area-handle", "data-corner": corner,
-                        x: cx - 4, y: cy - 4, width: 8, height: 8, rx: 1.5}));
+                        x: cx - 3.5, y: cy - 3.5, width: 7, height: 7, rx: 2}));
                 }
                 shapes.append(g);
             } else {
@@ -206,7 +222,7 @@
                 const g = svgNode("g", {"data-station": key,
                     class: picked ? "active" : "available",
                     transform: `translate(${x} ${y})`});
-                g.append(svgNode("rect", {x: -10, y: -8, width: 20, height: 16, rx: 5}));
+                g.append(svgNode("circle", {class: "station-dot", r: 9.5}));
                 const badge = svgNode("text", {class: "station-index", x: 0, y: 3.5,
                     "text-anchor": "middle", "pointer-events": "none"});
                 badge.textContent = String(stationNumber);
@@ -240,7 +256,7 @@
             inspector?.replaceChildren();
             toolbar.replaceChildren();
             target.setAttribute("visibility", "hidden");
-            figure.append(status);
+            bottomHost.append(status);
             if (mode === "stations") {
                 renderStations(groups, points);
             } else if (mode === "box") {

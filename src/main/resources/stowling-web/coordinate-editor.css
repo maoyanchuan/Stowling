@@ -21,6 +21,12 @@
     --coord-ok-bg: #22322b;
     --coord-ok-text: #86c7a8;
     --coord-danger-bg: #3a2625;
+    --coord-canvas-bg: #1b1d20;
+    --coord-grid-line: #2e3239;
+    --coord-box-storage: #7ab8a3;
+    --coord-box-storage-bg: rgba(122, 184, 163, 0.18);
+    --coord-box-marker: #e0b05a;
+    --coord-box-marker-bg: rgba(224, 176, 90, 0.22);
 }
 
 :root[data-theme="green"] body[data-coordinate-editor] {
@@ -43,6 +49,12 @@
     --coord-ok-bg: #e1efe5;
     --coord-ok-text: #295b4a;
     --coord-danger-bg: #f8e8e6;
+    --coord-canvas-bg: #f8f8f2;
+    --coord-grid-line: #e0e4da;
+    --coord-box-storage: #2d5b63;
+    --coord-box-storage-bg: rgba(45, 91, 99, 0.16);
+    --coord-box-marker: #c28a29;
+    --coord-box-marker-bg: rgba(212, 160, 56, 0.22);
 }
 
 :root body[data-coordinate-editor]::before { display: none; }
@@ -2057,17 +2069,17 @@
     border-top: 1px solid var(--line);
 }
 :root body[data-coordinate-editor] .coord-scan-status {
-    margin: 0 0 8px;
-    font-size: 12.5px;
+    margin: 0;
+    font-size: 12px;
     color: var(--muted);
 }
 :root body[data-coordinate-editor] .category-scan-actions {
-    display: flex;
+    display: inline-flex;
     flex-wrap: wrap;
     align-items: center;
-    justify-content: space-between;
+    justify-content: flex-end;
     gap: 8px;
-    margin-bottom: 10px;
+    margin: 0;
 }
 :root body[data-coordinate-editor] .category-scan-actions-left,
 :root body[data-coordinate-editor] .category-scan-actions-right {
@@ -2081,13 +2093,13 @@
     align-items: center;
     gap: 6px;
     margin: 0;
-    font-size: 12.5px;
+    font-size: 12px;
     color: var(--muted);
 }
 :root body[data-coordinate-editor] .scan-layer-label input {
-    width: 68px;
-    height: 30px;
-    padding: 3px 6px;
+    width: 54px;
+    height: 28px;
+    padding: 2px 4px;
     text-align: center;
 }
 
@@ -2096,12 +2108,12 @@
     position: fixed;
     inset: 0;
     z-index: 60;
-    padding: 18px 22px;
+    padding: 20px 24px;
     background: var(--bg);
     overflow-y: auto;
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: 12px;
 }
 :root body[data-coordinate-editor] #category-scan-results {
     margin: 10px 0 0;

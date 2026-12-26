@@ -24,85 +24,56 @@
 <template id="classic-slice-art">
     <svg xmlns="http://www.w3.org/2000/svg">
     <defs>
-        <linearGradient id="wood" x2="0" y2="1" gradientUnits="objectBoundingBox">
-            <stop stop-color="#dfab58"/>
-            <stop offset="1" stop-color="#aa6c31"/>
-        </linearGradient>
-        <g id="chest" shape-rendering="crispEdges">
-            <path fill="#34291e" d="M0 1h48v23H0z"/>
-            <path fill="url(#wood)" d="M2 3h44v18H2z"/>
-            <path fill="#efc078" d="M3 3h42v2H3z"/>
-            <path fill="#80532d" d="M2 9h44v3H2zM3 20h42v2H3z"/>
-            <path fill="#c58a45" d="M5 14h12v1H5zM30 16h10v1H30zM8 6h9v1H8z"/>
-            <path fill="#493e34" d="M21 8h6v8h-6z"/>
-            <path fill="#d9dacf" d="M22 8h4v6h-4z"/>
-            <path fill="#fff1cc" d="M22 8h3v2h-3z"/>
+        <g id="chest">
+            <rect x="0.5" y="2" width="47" height="22" rx="3" fill="#b98340" stroke="#5c3d1e" stroke-width="1.35"/>
+            <rect x="2" y="3.5" width="44" height="6.5" rx="1.6" fill="#d7a45c"/>
+            <line x1="1.2" y1="11.2" x2="46.8" y2="11.2" stroke="#6d4822" stroke-width="1.5"/>
+            <rect x="21" y="8.2" width="6" height="7.4" rx="1.4" fill="#e6e1d3" stroke="#5c3d1e" stroke-width="1.15"/>
         </g>
-        <g id="single" shape-rendering="crispEdges">
-            <path fill="#34291e" d="M1 2h24v22H1z"/>
-            <path fill="url(#wood)" d="M3 4h20v17H3z"/>
-            <path fill="#efc078" d="M3 4h20v2H3z"/>
-            <path fill="#80532d" d="M3 10h20v2H3z"/>
-            <path fill="#493e34" d="M11 9h5v7h-5z"/>
-            <path fill="#d9dacf" d="M12 9h3v5h-3z"/>
+        <g id="single">
+            <rect x="2" y="2.5" width="22" height="21" rx="3" fill="#b98340" stroke="#5c3d1e" stroke-width="1.35"/>
+            <rect x="3.5" y="4" width="19" height="6" rx="1.5" fill="#d7a45c"/>
+            <line x1="2.7" y1="11.2" x2="23.3" y2="11.2" stroke="#6d4822" stroke-width="1.5"/>
+            <rect x="10.4" y="8.4" width="5.2" height="6.8" rx="1.2" fill="#e6e1d3" stroke="#5c3d1e" stroke-width="1.1"/>
         </g>
-        <g id="barrel" shape-rendering="crispEdges">
-            <path fill="#453324" d="M1 0h24v26H1z"/>
-            <path fill="#a37444" d="M3 2h20v22H3z"/>
-            <path fill="#80552f" d="M7 2h2v22H7zM16 2h2v22h-2z"/>
-            <path fill="#514e46" d="M1 4h24v4H1zM1 18h24v4H1z"/>
-            <path fill="#928a76" d="M2 4h22v1H2zM2 18h22v1H2z"/>
+        <g id="barrel">
+            <rect x="2" y="1.5" width="22" height="23" rx="3.2" fill="#a87948" stroke="#523b26" stroke-width="1.35"/>
+            <line x1="8.5" y1="2.5" x2="8.5" y2="23.5" stroke="#855b33" stroke-width="1.2" opacity="0.7"/>
+            <line x1="17.5" y1="2.5" x2="17.5" y2="23.5" stroke="#855b33" stroke-width="1.2" opacity="0.7"/>
+            <rect x="2" y="5.2" width="22" height="2.8" rx="0.8" fill="#5e5b52"/>
+            <rect x="2" y="18" width="22" height="2.8" rx="0.8" fill="#5e5b52"/>
+            <line x1="3" y1="5.8" x2="23" y2="5.8" stroke="#999282" stroke-width="0.7"/>
+            <line x1="3" y1="18.6" x2="23" y2="18.6" stroke="#999282" stroke-width="0.7"/>
         </g>
-        <g id="slab" shape-rendering="crispEdges">
-            <path fill="#a59e91" d="M0 13h26v13H0z"/>
-            <path fill="#e7e2d7" d="M1 14h24v9H1z"/>
-            <path fill="#f8f5ed" d="M1 14h24v2H1z"/>
-            <path fill="#d2ccbf" d="M3 20h7v1H3zM16 18h6v1h-6z"/>
+        <g id="slab">
+            <rect x="1.5" y="13.5" width="23" height="11" rx="2.4" fill="#ece7dc" stroke="#a79f90" stroke-width="1.25"/>
+            <line x1="3.5" y1="15.8" x2="22.5" y2="15.8" stroke="#f8f5ed" stroke-width="1.3" stroke-linecap="round"/>
+            <line x1="4" y1="21.5" x2="22" y2="21.5" stroke="#d5cfc2" stroke-width="1.2" stroke-linecap="round"/>
         </g>
-        <g id="stairs" shape-rendering="crispEdges">
-            <path fill="#a59e91" d="M13 0h13v26H0V13h13z"/>
-            <path fill="#e7e2d7" d="M15 2h9v21H2v-8h13z"/>
-            <path fill="#f8f5ed" d="M15 2h9v2h-9zM2 15h13v2H2z"/>
-            <path fill="#d2ccbf" d="M4 21h8v1H4zM17 10h5v1h-5z"/>
+        <g id="stairs">
+            <path d="M13 1.8 H24.2 V24.2 H1.8 V13 H13 Z" fill="#ece7dc" stroke="#a79f90" stroke-width="1.3" stroke-linejoin="round"/>
+            <line x1="4" y1="21.2" x2="22" y2="21.2" stroke="#d5cfc2" stroke-width="1.3" stroke-linecap="round"/>
         </g>
-        <g id="direct" shape-rendering="crispEdges">
-            <path fill="#57391f" d="M6 3h14v1h2v3h1v12h-1v3h-4v1H7v-1H4v-4H3V7h1V4h2z"/>
-            <path fill="#906331" d="M7 4h10v1H7zM4 8h1v7H4zM17 21h4v1h-4z"/>
-            <path fill="#c59149" d="M6 5h13v1h2v14h-2v1H6v-2H5V7h1z"/>
-            <path fill="#e4b56b" d="M7 6h12v1h1v12h-2v1H7v-2H6V8h1z"/>
-            <path fill="#ae793a" d="M8 8h10v10H8z"/>
-            <path fill="#dba65a" d="M9 9h8v8H9z"/>
-            <path fill="#ac7538" d="M11 10h5v6h-6v-5h1z"/>
-            <path fill="#dfae63" d="M11 12h1v-1h3v4h-4z"/>
-            <path fill="#83582f" d="M12 12h2v2h-2z"/>
-            <path fill="#82957d" opacity=".65" d="M1 1h3v1H2v2H1zM22 1h3v3h-1V2h-2z
-                M1 22h1v2h2v1H1zM24 22h1v3h-3v-1h2z"/>
+        <g id="direct">
+            <rect x="2" y="2" width="22" height="22" rx="3.2" fill="#e6b843" stroke="#996b14" stroke-width="1.35"/>
+            <rect x="4.6" y="4.6" width="16.8" height="16.8" rx="2" fill="#f5d56e"/>
+            <path d="M6.8 9.2 L10.2 5.8 M15.4 20.2 L20.2 15.4" stroke="#fff5c0" stroke-width="1.4" stroke-linecap="round"/>
+            <circle cx="13" cy="13" r="2.7" fill="#c78b18" opacity="0.45"/>
         </g>
-        <g id="checker" shape-rendering="crispEdges">
-            <rect x="2" y="2" width="22" height="22" fill="#533a2a"/>
-            <rect x="3" y="3" width="20" height="20" fill="#be925d"/>
-            <path fill="#edc38b" d="M3 3h20v2H5v16H3z"/>
-            <path fill="#88613e" d="M5 21h16V5h2v18H5z"/>
-            <rect x="6" y="6" width="14" height="14" fill="#7c5039"/>
-            <path fill="#65432e" d="M6 6h14v2H8v12H6z"/>
-            <path fill="#d29a4b" d="M12 8h2v2h2v2h2v2h-2v2h-2v2h-2v-2h-2v-2H8v-2h2v-2h2z"/>
-            <path fill="#f5ce76" d="M12 10h2v2h2v2h-2v1h-2v-1h-2v-2h2z"/>
-            <path fill="#fff0b6" d="M12 10h2v2h-2z"/>
+        <g id="checker">
+            <rect x="2.2" y="2.2" width="21.6" height="21.6" rx="3" fill="#be925d" stroke="#6c4b2e" stroke-width="1.3"/>
+            <rect x="5.2" y="5.2" width="15.6" height="15.6" rx="1.6" fill="#7c523a"/>
+            <path d="M13 7.8 L18.2 13 L13 18.2 L7.8 13 Z" fill="#f0c869" stroke="#a87624" stroke-width="0.9" stroke-linejoin="round"/>
+            <circle cx="13" cy="13" r="1.6" fill="#fff4c4"/>
         </g>
         <g id="glass">
-            <rect x=".75" y=".75" width="24.5" height="24.5" fill="#a8bfd3"
-                  fill-opacity=".12" stroke="var(--glass-edge)" stroke-width="1"/>
-            <path d="M2 20V2h18M6 12l6-6m3 15 6-6" fill="none"
-                  stroke="#f3f7fc" stroke-width="1.5"/>
-            <path d="m5 12 6-6m6 10 3-3" fill="none"
-                  stroke="var(--glass-edge)" stroke-opacity=".56"/>
+            <rect x="2" y="2" width="22" height="22" rx="3" fill="#cbe0ed" fill-opacity="0.45" stroke="var(--glass-edge)" stroke-width="1.3"/>
+            <path d="M6 11 L11 6 M14.5 20.5 L20.5 14.5" stroke="#ffffff" stroke-width="1.6" stroke-linecap="round" opacity="0.88"/>
         </g>
-        <g id="quartz" shape-rendering="crispEdges">
-            <path fill="#a59e91" d="M0 0h26v26H0z"/>
-            <path fill="#e7e2d7" d="M1 1h24v24H1z"/>
-            <path fill="#f8f5ed" d="M1 1h24v2H3v20H1z"/>
-            <path fill="#d2ccbf" d="M3 23h20V4h2v21H3zM5 8h5v1H5zM16 17h4v1h-4z"/>
-            <path fill="#f2eee4" d="M8 11h7v1H8zM6 18h3v1H6z"/>
+        <g id="quartz">
+            <rect x="1.8" y="1.8" width="22.4" height="22.4" rx="2.8" fill="#ece7dc" stroke="#a79f90" stroke-width="1.25"/>
+            <line x1="4" y1="4.4" x2="22" y2="4.4" stroke="#f8f5ed" stroke-width="1.3" stroke-linecap="round"/>
+            <line x1="4.5" y1="21.5" x2="21.5" y2="21.5" stroke="#d5cfc2" stroke-width="1.2" stroke-linecap="round"/>
         </g>
         <g id="eraser" fill="none" stroke="currentColor" stroke-width="1.8"
            stroke-linecap="round" stroke-linejoin="round">
@@ -111,7 +82,7 @@
             <path d="M7 20h14"/>
         </g>
         <pattern id="block-grid" width="26" height="26" patternUnits="userSpaceOnUse">
-            <path d="M26 0H0V26" fill="none" stroke="var(--line)" stroke-width="1"/>
+            <path d="M26 0H0V26" fill="none" stroke="var(--coord-grid-line, var(--line))" stroke-width="1"/>
         </pattern>
     </defs>
     <rect class="classic-grid" fill="url(#block-grid)"/>
@@ -781,93 +752,105 @@
                                                 <p id="category-scan-box-warning" class="coord-scan-box-warning" role="status" aria-live="polite" hidden></p>
                                             </div>
 
-                                            <!-- 扫描母版画布工作台 -->
+                                            <!-- 扫描母版画布工作台（柔和极简工具风 · 对齐定稿） -->
                                             <section id="category-scan-panel" class="category-scan-panel" hidden>
-                                                <p id="category-scan-status" class="coord-scan-status" role="status" aria-live="polite"></p>
                                                 <div id="category-scan-canvas-stage" class="category-scan-canvas-stage">
-                                                    <div class="actions category-scan-actions" hidden>
-                                                        <div class="category-scan-actions-left">
-                                                            <button id="category-scan-fullscreen-exit" class="coord-btn coord-btn-sm fullscreen-exit-btn" type="button" hidden>← 退出全屏</button>
-                                                            <strong id="category-scan-fullscreen-title" class="fullscreen-title" hidden></strong>
-                                                            <label class="scan-layer-label" hidden>
-                                                                <span>母版切面</span>
-                                                                <div class="scan-layer-stepper">
-                                                                    <button id="category-scan-layer-prev" type="button" aria-label="上一层切面">‹</button>
-                                                                    <input id="category-scan-layer" type="number" step="1" class="mono-num">
-                                                                    <button id="category-scan-layer-next" type="button" aria-label="下一层切面">›</button>
-                                                                </div>
-                                                                <small id="category-scan-layer-meta" class="mono-num"></small>
-                                                            </label>
-                                                        </div>
-                                                        <div class="category-scan-actions-right">
-                                                            <button id="category-scan-apply" type="button" class="coord-btn coord-btn-primary coord-btn-sm">确认单片并应用</button>
-                                                            <button id="category-scan-fullscreen-save" type="button" class="coord-btn coord-btn-primary coord-btn-sm" hidden>保存分类区</button>
-                                                            <button id="category-scan-refresh" type="button" class="coord-btn coord-btn-sm" hidden>更新展示物</button>
-                                                            <button id="category-scan-rescan" type="button" class="coord-btn coord-btn-sm">重新扫描</button>
-                                                            <button id="category-scan-discard" class="coord-btn coord-btn-ghost coord-btn-sm" type="button">放弃修改</button>
-                                                        </div>
-                                                    </div>
-
                                                     <figure id="category-scan-map" class="classic-slice" hidden>
-                                                        <figcaption>
-                                                            <div class="classic-title-group">
-                                                                <strong>单片母版画布</strong>
-                                                                <span class="classic-stage-pill" aria-hidden="true"></span>
-                                                            </div>
-                                                            <span class="classic-stage"></span>
-                                                        </figcaption>
-                                                        <div class="classic-toolbar">
-                                                            <div class="slice-modes" role="group" aria-label="画布编辑模式">
-                                                                <button type="button" data-canvas-mode="blocks" aria-pressed="true">1. 摆放方块</button>
-                                                                <button type="button" data-canvas-mode="areas" aria-pressed="false">2. 绑定区域</button>
-                                                                <button type="button" data-canvas-mode="stations" aria-pressed="false">3. 站位安排</button>
-                                                                <button type="button" data-canvas-mode="box" aria-pressed="false">4. 放盒坐标</button>
-                                                            </div>
-                                                            <div class="classic-toolbar-right">
-                                                                <label class="classic-overlay-toggle" title="在摆放方块时叠加显示所有绑定组范围">
-                                                                    <input type="checkbox" class="classic-show-overlay">
-                                                                    <span>显示绑定框</span>
-                                                                </label>
-                                                                <div class="classic-zoom" role="group" aria-label="画布缩放">
-                                                                    <button type="button" class="classic-zoom-out" aria-label="缩小画布" title="缩小画布">−</button>
-                                                                    <button type="button" class="classic-zoom-reset" aria-label="重置缩放" title="重置为 100%">100%</button>
-                                                                    <button type="button" class="classic-zoom-in" aria-label="放大画布" title="放大画布">＋</button>
-                                                                    <button type="button" class="classic-zoom-fit" title="适应视口">适应</button>
+                                                        <!-- 单行画布顶栏：左模式分段 + 右全屏/确认操作 -->
+                                                        <div class="classic-topbar">
+                                                            <div class="classic-topbar-left">
+                                                                <div class="slice-modes" role="group" aria-label="画布编辑模式">
+                                                                    <button type="button" data-canvas-mode="blocks" aria-pressed="true">1. 摆放方块</button>
+                                                                    <button type="button" data-canvas-mode="areas" aria-pressed="false">2. 绑定区域</button>
+                                                                    <button type="button" data-canvas-mode="stations" aria-pressed="false">3. 站位安排</button>
+                                                                    <button type="button" data-canvas-mode="box" aria-pressed="false">4. 放盒坐标</button>
                                                                 </div>
-                                                                <div class="classic-size" role="group" aria-label="画布尺寸">
-                                                                    <label>列 <input class="classic-columns" inputmode="numeric" size="3"></label>
-                                                                    <label>行 <input class="classic-rows" inputmode="numeric" size="3"></label>
-                                                                    <button type="button" class="classic-resize">调整</button>
+                                                            </div>
+                                                            <div class="actions category-scan-actions" hidden>
+                                                                <div class="category-scan-actions-left">
+                                                                    <button id="category-scan-fullscreen-exit" class="coord-btn coord-btn-sm fullscreen-exit-btn" type="button" hidden>← 退出全屏</button>
+                                                                    <strong id="category-scan-fullscreen-title" class="fullscreen-title" hidden></strong>
+                                                                    <label class="scan-layer-label" hidden>
+                                                                        <span>母版切面</span>
+                                                                        <div class="scan-layer-stepper">
+                                                                            <button id="category-scan-layer-prev" type="button" aria-label="上一层切面">‹</button>
+                                                                            <input id="category-scan-layer" type="number" step="1" class="mono-num">
+                                                                            <button id="category-scan-layer-next" type="button" aria-label="下一层切面">›</button>
+                                                                        </div>
+                                                                        <small id="category-scan-layer-meta" class="mono-num"></small>
+                                                                    </label>
                                                                 </div>
-                                                                <button id="category-scan-fullscreen" class="classic-fullscreen-btn" type="button"
-                                                                        aria-pressed="false" title="铺满全屏编辑画布">
-                                                                    <span>全屏编辑</span>
-                                                                </button>
+                                                                <div class="category-scan-actions-right">
+                                                                    <button id="category-scan-discard" class="coord-btn coord-btn-ghost coord-btn-sm" type="button">放弃修改</button>
+                                                                    <button id="category-scan-rescan" type="button" class="coord-btn coord-btn-sm">重新扫描</button>
+                                                                    <button id="category-scan-refresh" type="button" class="coord-btn coord-btn-sm" hidden>更新展示物</button>
+                                                                    <button id="category-scan-fullscreen" class="coord-btn coord-btn-sm classic-fullscreen-btn" type="button"
+                                                                            aria-pressed="false" title="铺满全屏编辑画布">
+                                                                        <span>全屏编辑</span>
+                                                                    </button>
+                                                                    <button id="category-scan-apply" type="button" class="coord-btn coord-btn-primary coord-btn-sm">确认单片并应用</button>
+                                                                    <button id="category-scan-fullscreen-save" type="button" class="coord-btn coord-btn-primary coord-btn-sm" hidden>保存分类区</button>
+                                                                </div>
                                                             </div>
                                                         </div>
-                                                        <div class="area-toolbar" hidden></div>
+
                                                         <div class="classic-workspace">
-                                                            <aside class="classic-palette" aria-label="方块"><strong>方块</strong></aside>
+                                                            <aside class="classic-palette" aria-label="方块"><strong>方块画笔</strong></aside>
                                                             <aside class="area-sidebar" hidden aria-label="区域与站位"></aside>
-                                                            <div class="classic-board"></div>
-                                                            <aside class="station-inspector" hidden aria-label="当前站位编辑"></aside>
-                                                        </div>
-                                                        <div class="classic-inspector" aria-live="polite">
-                                                            <span class="inspector-coord">悬停或点选画布查看坐标与真实方块</span>
-                                                            <span class="inspector-block"></span>
-                                                            <span class="inspector-groups"></span>
-                                                        </div>
-                                                        <div class="classic-footer">
-                                                            <p class="classic-hint" role="status"></p>
-                                                            <div class="classic-footer-actions">
-                                                                <button type="button" class="classic-replace" hidden>替换</button>
-                                                                <button type="button" class="classic-delete" disabled>删除方块</button>
-                                                                <button type="button" class="classic-undo" title="撤销 (Ctrl+Z)">撤销</button>
-                                                                <button type="button" class="classic-redo" disabled title="重做 (Ctrl+Y)">重做</button>
+                                                            <div class="classic-canvas-col">
+                                                                <div class="classic-stage-card">
+                                                                    <div class="classic-stage-bar">
+                                                                        <figcaption class="classic-stage-meta">
+                                                                            <div class="classic-title-group">
+                                                                                <strong class="sr-only">单片母版画布</strong>
+                                                                                <span class="classic-stage-pill" aria-hidden="true"></span>
+                                                                                <span class="classic-stage"></span>
+                                                                            </div>
+                                                                        </figcaption>
+                                                                        <div class="classic-toolbar-right">
+                                                                            <label class="classic-overlay-toggle" title="在摆放方块时叠加显示所有绑定组范围">
+                                                                                <input type="checkbox" class="classic-show-overlay">
+                                                                                <span>显示绑定框</span>
+                                                                            </label>
+                                                                            <div class="classic-zoom" role="group" aria-label="画布缩放">
+                                                                                <button type="button" class="classic-zoom-out" aria-label="缩小画布" title="缩小画布">−</button>
+                                                                                <button type="button" class="classic-zoom-reset" aria-label="重置缩放" title="重置为 100%">100%</button>
+                                                                                <button type="button" class="classic-zoom-in" aria-label="放大画布" title="放大画布">＋</button>
+                                                                                <button type="button" class="classic-zoom-fit" title="适应视口">适应</button>
+                                                                            </div>
+                                                                            <div class="classic-size" role="group" aria-label="画布尺寸">
+                                                                                <label>列 <input class="classic-columns" inputmode="numeric" size="3"></label>
+                                                                                <label>行 <input class="classic-rows" inputmode="numeric" size="3"></label>
+                                                                                <button type="button" class="classic-resize">调整</button>
+                                                                            </div>
+                                                                        </div>
+                                                                    </div>
+                                                                    <div class="area-toolbar" hidden></div>
+                                                                    <div class="classic-board"></div>
+                                                                </div>
+
+                                                                <div class="classic-bottom-bar">
+                                                                    <div class="classic-inspector" aria-live="polite">
+                                                                        <span class="inspector-coord">悬停或点选画布查看坐标与真实方块</span>
+                                                                        <span class="inspector-block"></span>
+                                                                        <span class="inspector-groups"></span>
+                                                                    </div>
+                                                                    <div class="classic-footer">
+                                                                        <p class="classic-hint" role="status"></p>
+                                                                        <div class="classic-footer-actions">
+                                                                            <button type="button" class="classic-replace" hidden>替换</button>
+                                                                            <button type="button" class="classic-delete" disabled>删除方块</button>
+                                                                            <button type="button" class="classic-undo" title="撤销 (Ctrl+Z)">撤销</button>
+                                                                            <button type="button" class="classic-redo" disabled title="重做 (Ctrl+Y)">重做</button>
+                                                                        </div>
+                                                                    </div>
+                                                                </div>
                                                             </div>
+                                                            <aside class="station-inspector" hidden aria-label="当前站位编辑"></aside>
                                                         </div>
                                                     </figure>
 
+                                                    <p id="category-scan-status" class="coord-scan-status" role="status" aria-live="polite"></p>
                                                     <ol id="category-scan-results" aria-label="逐片核对结果"></ol>
                                                 </div>
                                             </section>

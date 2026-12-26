@@ -829,7 +829,7 @@
             const pill = figure.querySelector(".classic-stage-pill");
             if (pill) pill.textContent = stage;
             figure.querySelector(".classic-stage").textContent =
-                `${stage} · ${root.dataset.scanAxis || "X"} = ${origin.x} · `
+                `${root.dataset.scanAxis || "X"} = ${origin.x} · `
                 + `向右为 +${root.dataset.scanAxis === "Z" ? "X" : "Z"}`;
             feedback.textContent = stale ? "选区已变更，重新扫描后可移动构件。"
                 : selected === "erase" ? "橡皮擦模式：点击或按住拖过方块即可连续删除。"

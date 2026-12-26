@@ -1331,8 +1331,8 @@
             if (fullscreenBtn) {
                 fullscreenBtn.setAttribute("aria-pressed", String(fullscreen));
                 const label = fullscreenBtn.querySelector("span");
-                if (label) label.textContent = fullscreen ? "退出全屏" : "全屏画布";
-                else fullscreenBtn.textContent = fullscreen ? "退出全屏" : "全屏画布";
+                if (label) label.textContent = fullscreen ? "退出全屏" : "全屏编辑";
+                else fullscreenBtn.textContent = fullscreen ? "退出全屏" : "全屏编辑";
             }
             if (fullscreenExitBtn) fullscreenExitBtn.hidden = !fullscreen;
             if (fullscreenTitle) {

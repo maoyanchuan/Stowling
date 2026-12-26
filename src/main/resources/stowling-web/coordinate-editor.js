@@ -2,34 +2,32 @@
     "use strict";
 
     /** @typedef {{x: number, y: number, z: number}} CoordinateCorner */
-
     /** @typedef {{first: CoordinateCorner, second: CoordinateCorner}} CoordinateRegion */
-
     /** @typedef {{name: string, targetType: string, markerId: string,
      * position: CoordinateCorner, itemIds: string, expanded?: boolean}} CategoryItemBinding */
-
     /** @typedef {{id: string, name?: string, markerRegion: CoordinateRegion,
      * storageRegion: CoordinateRegion, original?: object, optionsEnabled?: boolean,
      * categoryOptions?: CategoryOptions, standingPlan?: object}} CategoryBinding */
-
     /** @typedef {{scopeMode: string, recognitionMode: string,
      * storageMethod: string, noCacheLocation: string, ignoreSupportBlock: boolean,
      * supportBlock: string, cacheDestination: string, expansionDirection: string,
-     * expansionStep: number, bulkStacks: number, ignoreMarkerPositions: boolean,
+     * expansionStep: number, bulkStacks: number, bulkPercent?: number|null,
+     * arrangement?: string, refillLoose?: boolean, refillLooseFullBoxes?: boolean,
+     * perItemLooseStacks?: number, ignoreMarkerPositions: boolean,
      * ignoredMarkerPositions: CoordinateCorner[], ignoreRepeatedBlocks: boolean,
      * multiItemBindingsEnabled: boolean, multiItemBindings: CategoryItemBinding[],
      * unstackableOverflowRef: string}} CategoryOptions */
-
     /** @typedef {{key: string, select: HTMLSelectElement, wrap: HTMLElement,
      * trigger: HTMLButtonElement, current: HTMLElement, menu: HTMLElement,
      * options: HTMLButtonElement[]}} CategorySelect */
-
     /** @typedef {{id: string, name: string, kind: string, folderId: string,
      * x?: number, y?: number, z?: number, radius?: number|null, dimension?: string,
-     * saved?: boolean, originalOptions?: CategoryOptions,
-     * originalExpansion?: object,
-     * region?: CoordinateRegion, overallRegion?: CoordinateRegion,
-     * bindings?: CategoryBinding[], categoryOptions?: CategoryOptions}} Coordinate */
+     * saved?: boolean, summary?: boolean, storageEnabled?: boolean, storageMode?: string,
+     * originalOptions?: CategoryOptions, originalExpansion?: object, lastCheck?: object,
+     * scan?: object, setupMode?: string, supportBlockSelection?: object,
+     * supportBlockAssignments?: Array<object>, region?: CoordinateRegion,
+     * overallRegion?: CoordinateRegion, bindings?: CategoryBinding[],
+     * categoryOptions?: CategoryOptions}} Coordinate */
 
     const S = window.Stowling;
     const Model = window.StowlingCoordinateEditorModel;
@@ -39,80 +37,140 @@
     let busy = false;
     let dirty = false;
     let projectionRequest = null;
+
     const state = {
-        selectedId: coordinates[0]?.id || "",
-        editorKind: coordinates[0]?.kind || "point",
-        showKindPicker: false
+        selectedId: "",
+        editorKind: "point"
     };
-    let draggedId = "";
-    let draggedItem = null;
-    let dropPlaceholder = null;
-    let placeholderLocation = "";
-    let kindMenuOpen = false;
-    let categoryMenuOpen = null;
-    let renamingFolderId = "";
-    let folderMenuState = null;
+
+    // Top library & folder state
+    let libraryDrawerOpen = true;
+    let activeFolderTab = "all"; // "all" | "ungrouped" | folder.id
     let libraryQuery = "";
-    let libraryKindFilter = "all";
+    let libraryKindFilter = "all"; // "all" | "category-zone" | "region" | "point"
+    let organizeMode = false;
+    let checkedIds = new Set();
+    let renamingFolderTabId = "";
+
+    // Popover & drag state
+    let addMenuOpen = false;
+    let folderChipOpen = false;
+    let zoneMoreOpen = false;
+    let categoryMenuOpen = null;
+    let draggedId = "";
+
+    // Auto-save state
+    let autoSaveTimer = null;
+    let autoSaveInFlight = false;
+    let autoSaveQueued = false;
+    let saveIndicatorTimer = null;
+
     const reveals = new WeakMap();
-    const workspace = document.querySelector("#workspace") || document.body;
-    const shell = document.querySelector(".coordinate-shell");
+    const bindingOptions = new WeakMap();
+    let standingEditor = null;
+    let scanEditor = null;
+    let supportController = null;
+    let nextStepActionType = "";
+
+    const ARRANGEMENT_DESC = {
+        none: "按空位自然存放，不额外整理前后顺序",
+        "fixed-loose": "前段专留散货配额，盒子从后段起放，中间留空",
+        "fixed-box": "前段专留盒子配额，散货从后段起放，中间留空",
+        "compact-loose": "散货在前、盒子紧随其后，空位集中在箱尾",
+        "compact-box": "盒子在前、散货紧随其后，空位集中在箱尾"
+    };
+
+    const LOOSE_3D_SVG = `<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">`
+        + `<polygon points="8,1.8 14,5.2 8,8.6 2,5.2" fill="var(--coord-loose-light)"/>`
+        + `<polygon points="2,5.2 8,8.6 8,14.4 2,11" fill="var(--coord-loose)"/>`
+        + `<polygon points="14,5.2 8,8.6 8,14.4 14,11" fill="var(--coord-loose-dark)"/>`
+        + `</svg>`;
+
+    const BOX_3D_SVG = `<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">`
+        + `<rect x="2.5" y="2.5" width="11" height="11" rx="2.2" fill="var(--coord-box)"/>`
+        + `<path d="M2.5 5.4 C2.5 3.6 3.6 2.5 5.4 2.5 H10.6 C12.4 2.5 13.5 3.6 13.5 5.4 V7.4 H2.5 Z" fill="var(--coord-box-light)"/>`
+        + `<line x1="2.5" y1="7.4" x2="13.5" y2="7.4" stroke="var(--coord-box-dark)" stroke-width="1.2"/>`
+        + `<rect x="6.5" y="6.1" width="3" height="2.6" rx="0.6" fill="var(--coord-box-dark)"/>`
+        + `</svg>`;
+
+    const FOLDER_ICON_SVG = `<svg class="coord-folder-svg" aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" `
+        + `fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">`
+        + `<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z"/></svg>`;
+
     const nodes = {
-        list: document.querySelector("#coordinate-list"),
+        shell: document.querySelector(".coordinate-shell"),
+        // Top library panel
+        drawerToggle: document.querySelector("#library-drawer-toggle"),
+        drawerBody: document.querySelector("#library-drawer-body"),
+        currentDot: document.querySelector("#library-current-dot"),
+        currentName: document.querySelector("#library-current-name"),
+        currentMeta: document.querySelector("#library-current-meta"),
+        toggleCaret: document.querySelector("#library-toggle-caret"),
         search: document.querySelector("#coordinate-search"),
-        kindFilterButtons: Array.from(document.querySelectorAll("#coordinate-kind-filter [data-filter-kind]")),
-        collapseLibrary: document.querySelector("#library-collapse-toggle"),
-        wideToggle: document.querySelector("#editor-wide-toggle"),
-        kindBadge: document.querySelector("#editor-kind-badge"),
-        stageBadge: document.querySelector("#editor-stage-badge"),
-        nextStep: document.querySelector("#editor-next-step"),
-        nextStepDot: document.querySelector("#editor-next-step-dot"),
-        nextStepText: document.querySelector("#editor-next-step-text"),
-        jumpApply: document.querySelector("#editor-jump-apply"),
-        storageCards: Array.from(document.querySelectorAll("#storage-method-cards [data-storage-choice]")),
-        storageBulkNote: document.querySelector("#storage-bulk-note"),
         add: document.querySelector("#add-coordinate"),
-        kind: document.querySelector("#coordinate-kind"),
-        kindWrap: document.querySelector(".coordinate-kind-select"),
-        kindPicker: document.querySelector("#coordinate-kind-picker"),
-        kindTrigger: document.querySelector("#coordinate-kind-trigger"),
-        kindCurrent: document.querySelector("#coordinate-kind-current"),
-        kindMenu: document.querySelector("#coordinate-kind-menu"),
-        kindOptions: Array.from(document.querySelectorAll("[data-coordinate-kind]")),
+        addMenu: document.querySelector("#add-coordinate-menu"),
+        addOptions: Array.from(document.querySelectorAll("#add-coordinate-menu [data-add-kind]")),
+        folderTabs: document.querySelector("#coordinate-folder-tabs"),
         addFolder: document.querySelector("#add-folder"),
         folderForm: document.querySelector("#folder-form"),
         folderName: document.querySelector("#folder-name"),
         cancelFolder: document.querySelector("#cancel-folder"),
+        kindFilterButtons: Array.from(document.querySelectorAll("#coordinate-kind-filter [data-filter-kind]")),
+        organizeToggle: document.querySelector("#library-organize-toggle"),
+        organizeBar: document.querySelector("#library-organize-bar"),
+        organizeMove: document.querySelector("#library-organize-move"),
+        organizeFolder: document.querySelector("#library-organize-folder"),
+        dragHint: document.querySelector("#library-drag-hint"),
+        list: document.querySelector("#coordinate-list"),
         footer: document.querySelector("#library-footer"),
+
+        // Editor shell & header
+        editorCard: document.querySelector(".coordinate-editor"),
         empty: document.querySelector("#editor-empty"),
         content: document.querySelector("#editor-content"),
-        title: document.querySelector("#editor-title"),
-        subtitle: document.querySelector("#editor-subtitle"),
-        pointFields: Array.from(document.querySelectorAll("[data-point-field]")),
-        pointOptions: document.querySelector("#point-options"),
-        regionFields: document.querySelector("#region-fields"),
-        categoryFields: document.querySelector("#category-zone-fields"),
-        categorySetupRow: document.querySelector("#category-setup-row"),
-        categoryBindings: document.querySelector("#category-bindings"),
-        addCategoryBinding: document.querySelector("#add-category-binding"),
         form: document.querySelector("#coordinate-form"),
+        kind: document.querySelector("#coordinate-kind"),
+        categorySetupRow: document.querySelector("#category-setup-row"),
+        editorKindDot: document.querySelector("#editor-kind-dot"),
+        title: document.querySelector("#editor-title"),
         name: document.querySelector("#coordinate-name"),
+        folderPicker: document.querySelector("#editor-folder-picker"),
+        folderTrigger: document.querySelector("#editor-folder-trigger"),
+        folderCurrent: document.querySelector("#editor-folder-current"),
+        folderMenu: document.querySelector("#editor-folder-menu"),
+        metaPill: document.querySelector("#editor-meta-pill"),
+        stageBadge: document.querySelector("#editor-stage-badge"),
+        saveIndicator: document.querySelector("#editor-save-indicator"),
+        copyPointCoords: document.querySelector("#copy-point-coords"),
+        regionReadProjection: document.querySelector("#region-read-projection"),
+        duplicate: document.querySelector("#duplicate-coordinate"),
+        remove: document.querySelector("#delete-coordinate"),
+        overviewRefreshMarkers: document.querySelector("#overview-refresh-markers"),
+        zoneMoreWrap: document.querySelector("#zone-more-wrap"),
+        zoneMoreTrigger: document.querySelector("#zone-more-trigger"),
+        zoneMoreMenu: document.querySelector("#zone-more-menu"),
+        zoneMenuDuplicate: document.querySelector("#zone-menu-duplicate"),
+        zoneMenuLogs: document.querySelector("#zone-menu-logs"),
+        zoneMenuToggleMode: document.querySelector("#zone-menu-toggle-mode"),
+        zoneMenuDelete: document.querySelector("#zone-menu-delete"),
+        saveBtn: document.querySelector("#save-coordinate-btn"),
+        noticeBar: document.querySelector("#editor-notice-bar"),
+        nextStepDot: document.querySelector("#editor-next-step-dot"),
+        status: document.querySelector("#editor-status"),
+        jumpApply: document.querySelector("#editor-jump-apply"),
+
+        // Point section
+        pointSection: document.querySelector("#point-section"),
         x: document.querySelector("#coordinate-x"),
         y: document.querySelector("#coordinate-y"),
         z: document.querySelector("#coordinate-z"),
         radius: document.querySelector("#coordinate-radius"),
-        categoryOverall: {
-            first: {
-                x: document.querySelector("#category-overall-first-x"),
-                y: document.querySelector("#category-overall-first-y"),
-                z: document.querySelector("#category-overall-first-z")
-            },
-            second: {
-                x: document.querySelector("#category-overall-second-x"),
-                y: document.querySelector("#category-overall-second-y"),
-                z: document.querySelector("#category-overall-second-z")
-            }
-        },
+        radiusDec: document.querySelector("#radius-dec"),
+        radiusInc: document.querySelector("#radius-inc"),
+        pointOptions: document.querySelector("#point-options"),
+
+        // Region section
+        regionFields: document.querySelector("#region-fields"),
         region: {
             first: {
                 x: document.querySelector("#region-first-x"),
@@ -126,47 +184,169 @@
             }
         },
         regionStorageEnabled: document.querySelector("#region-storage-enabled"),
+        regionStorageDesc: document.querySelector("#region-storage-desc"),
         regionStorageModeField: document.querySelector("#region-storage-mode-field"),
-        regionStorageOffHint: document.querySelector("#region-storage-off-hint"),
-        regionStorageModeWrap: document.querySelector("#region-storage-mode-wrap"),
         regionStorageMode: document.querySelector("#region-storage-mode"),
-        duplicate: document.querySelector("#duplicate-coordinate"),
-        remove: document.querySelector("#delete-coordinate"),
-        status: document.querySelector("#editor-status")
+        regionModeButtons: Array.from(document.querySelectorAll("#region-storage-mode-field [data-region-mode]")),
+
+        // Category zone section
+        categoryFields: document.querySelector("#category-zone-fields"),
+        storageCards: Array.from(document.querySelectorAll("#storage-method-cards [data-storage-choice]")),
+        storageBulkNote: document.querySelector("#storage-bulk-note"),
+        scanStorage: document.querySelector("#category-scan-storage"),
+        categoryBindings: document.querySelector("#category-bindings"),
+        addCategoryBinding: document.querySelector("#add-category-binding"),
+        categoryOverall: {
+            first: {
+                x: document.querySelector("#category-overall-first-x"),
+                y: document.querySelector("#category-overall-first-y"),
+                z: document.querySelector("#category-overall-first-z")
+            },
+            second: {
+                x: document.querySelector("#category-overall-second-x"),
+                y: document.querySelector("#category-overall-second-y"),
+                z: document.querySelector("#category-overall-second-z")
+            }
+        },
+
+        // Scan log modal
+        scanLogModal: document.querySelector("#scan-log-modal"),
+        scanLogModalClose: document.querySelector("#scan-log-modal-close"),
+        scanLogContent: document.querySelector("#scan-log-content")
     };
 
-    /** @typedef {{root: HTMLElement, fields: Object<string, HTMLElement>,
-     * selects: CategorySelect[], supportExpanded: boolean,
-     * values?: CategoryOptions, active?: boolean,
-     * initialized?: boolean, positionsExpanded: boolean, bindingsExpanded: boolean,
-     * repeatsExpanded: boolean, recognitionExpanded: boolean,
-     * ruleSelects: CategorySelect[]}} CategoryOptionsContext */
-    const bindingOptions = new WeakMap();
-    let standingEditor = null;
-    let scanEditor = null;
-    const regionStorageModeControl = nodes.regionStorageModeWrap ? {
-        key: "regionStorageMode",
-        wrap: nodes.regionStorageModeWrap,
-        select: nodes.regionStorageMode,
-        trigger: nodes.regionStorageModeWrap.querySelector(".category-select-trigger"),
-        current: nodes.regionStorageModeWrap.querySelector(".category-select-current"),
-        menu: nodes.regionStorageModeWrap.querySelector(".category-select-menu"),
-        options: Array.from(nodes.regionStorageModeWrap.querySelectorAll(".category-select-option"))
-    } : null;
-    let supportController = null;
-    let nextStepActionType = "";
+    // Clone options template BEFORE StowlingCoordinateScan moves global option rows!
     const globalOptionsRoot = document.querySelector(".category-options");
     const bindingOptionsTemplate = globalOptionsRoot.cloneNode(true);
     const globalCategoryContext = createCategoryOptionsContext(globalOptionsRoot);
 
-    /** @param {HTMLElement} root @returns {CategoryOptionsContext} */
+    /** @returns {boolean} */
+    function isReadOnly() {
+        return typeof S.authEnabled === "function" && S.authEnabled()
+            && typeof S.canEditPage === "function" && !S.canEditPage("coordinates");
+    }
+
+    /** @param {string} kind @returns {string} */
+    function kindLabel(kind) {
+        return {point: "坐标点", region: "区域", "category-zone": "分类区"}[kind] || "坐标点";
+    }
+
+    /** @param {string} kind @returns {string} */
+    function dotTypeForKind(kind) {
+        return kind === "category-zone" ? "zone" : kind === "region" ? "region" : "point";
+    }
+
+    /** @returns {string} */
+    function nextId() {
+        return `coordinate-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+    }
+
+    /** @param {string} value @returns {number | null} */
+    function integerValue(value) {
+        if (!String(value ?? "").trim()) return null;
+        const parsed = Number(value);
+        return Number.isInteger(parsed) && parsed >= -2147483648 && parsed <= 2147483647
+            ? parsed : null;
+    }
+
+    /** @returns {CoordinateCorner} */
+    function emptyCorner() {
+        return {x: 0, y: 64, z: 0};
+    }
+
+    /** @returns {CoordinateRegion} */
+    function emptyRegion() {
+        return {first: emptyCorner(), second: emptyCorner()};
+    }
+
+    /** @returns {CategoryBinding} */
+    function emptyBinding() {
+        return {
+            id: nextId(),
+            name: "",
+            markerRegion: emptyRegion(),
+            storageRegion: emptyRegion()
+        };
+    }
+
+    /** @returns {CategoryOptions} */
+    function defaultCategoryOptions() {
+        return {
+            scopeMode: "single",
+            recognitionMode: "marker",
+            unstackableOverflowRef: "",
+            storageMethod: "bulk",
+            noCacheLocation: "inside-box",
+            ignoreSupportBlock: false,
+            supportBlock: "",
+            cacheDestination: "",
+            expansionDirection: "AUTO",
+            expansionStep: 1,
+            bulkStacks: 27,
+            bulkPercent: null,
+            arrangement: "none",
+            refillLoose: false,
+            refillLooseFullBoxes: false,
+            perItemLooseStacks: 3,
+            ignoreMarkerPositions: false,
+            ignoredMarkerPositions: [],
+            ignoreRepeatedBlocks: false,
+            multiItemBindingsEnabled: false,
+            multiItemBindings: []
+        };
+    }
+
+    /** @returns {Coordinate | undefined} */
+    function selectedCoordinate() {
+        return coordinates.find(item => item.id === state.selectedId);
+    }
+
+    /** @param {string} folderId @returns {string} */
+    function folderNameById(folderId) {
+        if (!folderId) return "未分组";
+        return folders.find(f => f.id === folderId)?.name || "未分组";
+    }
+
+    /** @param {string} ref @returns {string} */
+    function folderNameForRef(ref) {
+        const folderId = directory?.catalog?.placements?.[ref];
+        return (directory?.catalog?.folders || []).find(f => f.id === folderId)?.name || "未分组";
+    }
+
+    /** @param {object} resource @returns {string} */
+    function resourceMetaText(resource) {
+        if (!resource) return "";
+        if (resource.kind === "point" && Number.isFinite(Number(resource.x))
+                && Number.isFinite(Number(resource.y)) && Number.isFinite(Number(resource.z))) {
+            return `${resource.x}, ${resource.y}, ${resource.z}`;
+        }
+        if (resource.kind === "region") {
+            if (!resource.storageEnabled) return "";
+            return ({NORMAL: "散装", BOX_MIXED: "杂盒", BOX_PURE: "纯盒"})[resource.storageMode] || "";
+        }
+        return "";
+    }
+
+    /** @param {Coordinate} item @returns {boolean} */
+    function hasAbnormalSlices(item) {
+        if (!item || item.kind !== "category-zone") return false;
+        if (Number.isInteger(item.lastCheck?.abnormalSlices) && item.lastCheck.abnormalSlices > 0) {
+            return true;
+        }
+        if (Array.isArray(item.scan?.slices) && item.scan.slices.some(s => Boolean(s.reason))) {
+            return true;
+        }
+        return false;
+    }
+
+    /** @param {HTMLElement} root @returns {object} */
     function createCategoryOptionsContext(root) {
         const fields = {};
         for (const key of ["scope-mode", "recognition-mode", "storage-method", "no-cache-row",
             "no-cache-location", "ignore-support", "support-expand", "support-block-row",
-            "support-block", "bulk-ratio-row", "bulk-stacks", "bulk-percent",
-            "quota-unit", "arrangement-row", "arrangement", "quota-summary", "chest-preview",
-            "per-item-row", "per-item-stacks",
+            "support-block", "bulk-ratio-row", "bulk-stacks", "bulk-percent", "bulk-range",
+            "quota-unit", "arrangement-row", "arrangement", "arrangement-desc",
+            "quota-summary", "chest-preview", "per-item-row", "per-item-stacks",
             "refill-loose-row", "refill-loose", "refill-full-row", "refill-full",
             "ignore-positions", "positions-expand", "positions-panel", "positions-list",
             "add-position", "multi-bindings", "bindings-expand", "bindings-panel",
@@ -185,18 +365,23 @@
                 menu: wrap.querySelector(".category-select-menu"),
                 options: Array.from(wrap.querySelectorAll(".category-select-option"))
             }));
-        return {root, fields, selects, supportExpanded: false,
-            positionsExpanded: false, bindingsExpanded: false, repeatsExpanded: false,
-            recognitionExpanded: false, ruleSelects: []};
+        const quotaUnitButtons = Array.from(root.querySelectorAll("[data-quota-unit]"));
+        const stepperButtons = Array.from(root.querySelectorAll('[data-step-target="per-item-stacks"]'));
+        return {
+            root, fields, selects, quotaUnitButtons, stepperButtons,
+            supportExpanded: false, positionsExpanded: false, bindingsExpanded: false,
+            repeatsExpanded: false, recognitionExpanded: false, ruleSelects: []
+        };
     }
 
     /** @param {HTMLElement} content @param {boolean} expanded
      * @param {boolean} animate @param {string} [kind] @returns {void} */
     function reveal(content, expanded, animate, kind = "panel") {
+        if (!content) return;
         if (kind === "panel" && content.classList.contains("category-option-sub")) {
             content.dataset.collapsed = String(!expanded);
             let panel = content.parentElement;
-            if (!panel.classList.contains("category-option-reveal")) {
+            if (panel && !panel.classList.contains("category-option-reveal")) {
                 panel = document.createElement("div");
                 panel.className = "category-option-reveal";
                 panel.hidden = content.hidden;
@@ -204,7 +389,7 @@
                 panel.append(content);
                 content.hidden = false;
             }
-            content = panel;
+            if (panel) content = panel;
         }
         const previous = reveals.get(content);
         if (previous?.expanded === expanded) return;
@@ -232,9 +417,7 @@
             content.style.minHeight = "";
             expandedHeight = content.scrollHeight;
         }
-        if (kind === "panel") {
-            content.style.minHeight = "0";
-        }
+        if (kind === "panel") content.style.minHeight = "0";
         const frames = kind === "menu" ? [
             {opacity, transform},
             {opacity: expanded ? 1 : 0, transform: expanded ? "none" : offset}
@@ -244,7 +427,7 @@
         ];
         if (kind === "panel") content.style.overflow = "hidden";
         const animation = content.animate(frames, {
-            duration: expanded ? 200 : 150,
+            duration: expanded ? 180 : 140,
             easing: "ease-out"
         });
         current.animation = animation;
@@ -257,29 +440,87 @@
         }).catch(() => {});
     }
 
+    /** @param {string} text @param {string} [tone] @param {boolean} [autoClear] */
+    function setSaveIndicator(text, tone = "", autoClear = false) {
+        if (!nodes.saveIndicator) return;
+        if (saveIndicatorTimer) {
+            clearTimeout(saveIndicatorTimer);
+            saveIndicatorTimer = null;
+        }
+        nodes.saveIndicator.textContent = text;
+        if (tone) nodes.saveIndicator.dataset.tone = tone;
+        else delete nodes.saveIndicator.dataset.tone;
+        if (autoClear && text) {
+            saveIndicatorTimer = setTimeout(() => {
+                if (nodes.saveIndicator.textContent === text) {
+                    nodes.saveIndicator.textContent = "";
+                    delete nodes.saveIndicator.dataset.tone;
+                }
+            }, 3200);
+        }
+    }
+
+    /** @param {string} message @param {string} [tone] @param {boolean} [scanBlocked] */
+    function setStatus(message, tone = "", scanBlocked = false) {
+        const text = String(message || "").trim();
+        if (nodes.status) {
+            nodes.status.textContent = text;
+            if (tone) nodes.status.dataset.tone = tone;
+            else delete nodes.status.dataset.tone;
+            if (scanBlocked) nodes.status.dataset.scanBlocked = "true";
+            else delete nodes.status.dataset.scanBlocked;
+        }
+        if (nodes.noticeBar) {
+            const showBar = Boolean(text && (tone === "error" || tone === "pending"
+                || tone === "stale" || scanBlocked || !selectedCoordinate()?.saved));
+            nodes.noticeBar.hidden = !showBar;
+            if (tone) nodes.noticeBar.dataset.tone = tone;
+            else delete nodes.noticeBar.dataset.tone;
+        }
+        if (text && (tone === "success" || tone === "")) {
+            setSaveIndicator(text, "", true);
+        } else if (text && tone === "error") {
+            setSaveIndicator(text, "error", false);
+        }
+    }
+
+    /** @param {boolean} open */
+    function setAddMenuOpen(open) {
+        addMenuOpen = Boolean(open) && !isReadOnly();
+        if (nodes.addMenu) nodes.addMenu.hidden = !addMenuOpen;
+        nodes.add?.setAttribute("aria-expanded", String(addMenuOpen));
+    }
+
+    /** @param {boolean} open */
+    function setFolderChipOpen(open) {
+        folderChipOpen = Boolean(open) && !isReadOnly();
+        if (folderChipOpen) renderFolderChipMenu();
+        if (nodes.folderMenu) nodes.folderMenu.hidden = !folderChipOpen;
+        nodes.folderTrigger?.setAttribute("aria-expanded", String(folderChipOpen));
+    }
+
+    /** @param {boolean} open */
+    function setZoneMoreOpen(open) {
+        zoneMoreOpen = Boolean(open) && !isReadOnly();
+        if (zoneMoreOpen && nodes.zoneMenuToggleMode && scanEditor) {
+            nodes.zoneMenuToggleMode.textContent = scanEditor.getSetupMode() === "scan"
+                ? "切换为手动配置" : "切换为扫描生成";
+        }
+        if (nodes.zoneMoreMenu) nodes.zoneMoreMenu.hidden = !zoneMoreOpen;
+        nodes.zoneMoreTrigger?.setAttribute("aria-expanded", String(zoneMoreOpen));
+    }
+
+    function closeAllPopovers() {
+        if (addMenuOpen) setAddMenuOpen(false);
+        if (folderChipOpen) setFolderChipOpen(false);
+        if (zoneMoreOpen) setZoneMoreOpen(false);
+        if (categoryMenuOpen) setCategoryMenuOpen(categoryMenuOpen, false, false, false);
+    }
+
+    // ==================== 无浮层内嵌胶囊抽屉 & 通用自定义下拉 ====================
     /** @param {CategorySelect} control @returns {boolean} */
     function isLocationCategorySelect(control) {
         return control?.key === "unstackableOverflowRef" || control?.key === "noCacheLocation";
-    }
-
-    /** @param {string} ref @returns {string} */
-    function folderNameForRef(ref) {
-        const folderId = directory?.catalog?.placements?.[ref];
-        return (directory?.catalog?.folders || []).find(f => f.id === folderId)?.name || "未分组";
-    }
-
-    /** @param {object} resource @returns {string} */
-    function resourceMetaText(resource) {
-        if (!resource) return "";
-        if (resource.kind === "point" && Number.isFinite(Number(resource.x))
-                && Number.isFinite(Number(resource.y)) && Number.isFinite(Number(resource.z))) {
-            return `${resource.x}, ${resource.y}, ${resource.z}`;
-        }
-        if (resource.kind === "region") {
-            if (!resource.storageEnabled) return "";
-            return ({ NORMAL: "散装", BOX_MIXED: "杂盒", BOX_PURE: "纯盒" })[resource.storageMode] || "";
-        }
-        return "";
     }
 
     /** @param {CategorySelect} control @returns {void} */
@@ -301,6 +542,7 @@
         searchInput.setAttribute("aria-label", "筛选坐标");
         searchInput.autocomplete = "off";
         searchInput.spellcheck = false;
+        searchInput.dataset.supportUiOnly = "true";
         drawerBar.append(filterStrip, searchInput);
 
         const drawerGroups = document.createElement("div");
@@ -475,6 +717,7 @@
 
     /** @param {CategorySelect} control @returns {void} */
     function syncCategorySelect(control) {
+        if (!control?.select || !control.current) return;
         const selected = Array.from(control.select.selectedOptions);
         if (isLocationCategorySelect(control)) {
             const opt = selected[0];
@@ -491,14 +734,14 @@
             labelSpan.className = isDefault ? "coord-current-text is-placeholder" : "coord-current-text";
             labelSpan.textContent = opt ? (opt.dataset.cleanLabel || opt.textContent) : "";
             control.current.append(labelSpan);
-            control.trigger.classList.add("is-coord-trigger");
+            control.trigger?.classList.add("is-coord-trigger");
         } else {
             control.current.textContent = control.select.multiple
                 ? selected.length > 2 ? `已选 ${selected.length} 个区域`
                     : selected.map(option => option.textContent).join("、") || "请选择识别区与储存区"
                 : selected[0]?.textContent || "";
         }
-        control.trigger.disabled = control.select.disabled;
+        if (control.trigger) control.trigger.disabled = control.select.disabled;
         control.options.forEach(option => {
             const active = selected.some(value => value.value === option.dataset.categoryValue);
             option.setAttribute("aria-selected", String(active));
@@ -512,31 +755,33 @@
     /** @param {CategorySelect} control @param {boolean} open
      * @param {boolean} [focus] @param {boolean} [animate] @returns {void} */
     function setCategoryMenuOpen(control, open, focus = false, animate = true) {
+        if (!control) return;
         if (open && categoryMenuOpen && categoryMenuOpen !== control) {
             setCategoryMenuOpen(categoryMenuOpen, false, false, false);
         }
         categoryMenuOpen = open ? control : categoryMenuOpen;
-        const optionRow = control.wrap.closest(".category-option-row, .category-option-sub");
+        const optionRow = control.wrap.closest(".category-option-row, .category-option-sub, .coord-arrangement-row");
         if (open) optionRow?.setAttribute("data-menu-open", "true");
         else optionRow?.removeAttribute("data-menu-open");
 
         if (isLocationCategorySelect(control)) {
             ensureCategoryLocationDrawer(control);
-            control.menu.hidden = true;
+            if (control.menu) control.menu.hidden = true;
             if (open) {
                 control.drawerQuery = "";
                 control.drawerType = "all";
-                if (optionRow && optionRow.parentElement && optionRow.nextElementSibling !== control.drawer) {
-                    optionRow.after(control.drawer);
+                const anchor = optionRow?.closest(".category-option-reveal") || optionRow;
+                if (anchor && anchor.parentElement && anchor.nextElementSibling !== control.drawer) {
+                    anchor.after(control.drawer);
                 }
                 renderCategoryLocationDrawer(control);
                 control.drawer.hidden = false;
                 control.drawer.inert = false;
-                control.trigger.setAttribute("aria-expanded", "true");
+                control.trigger?.setAttribute("aria-expanded", "true");
             } else {
                 control.drawer.hidden = true;
                 control.drawer.inert = true;
-                control.trigger.setAttribute("aria-expanded", "false");
+                control.trigger?.setAttribute("aria-expanded", "false");
             }
             if (!open && categoryMenuOpen === control) categoryMenuOpen = null;
             if (focus) {
@@ -544,13 +789,13 @@
                     (control.drawer.querySelector('.coord-pill[aria-selected="true"]')
                         || control.drawer.querySelector(".coord-pill"))?.focus();
                 } else {
-                    control.trigger.focus();
+                    control.trigger?.focus();
                 }
             }
             return;
         }
 
-        if (open) {
+        if (open && control.menu && control.trigger) {
             control.menu.hidden = false;
             const bounds = control.trigger.getBoundingClientRect();
             const height = control.menu.scrollHeight;
@@ -558,15 +803,15 @@
             control.menu.dataset.placement = below < height && bounds.top > height + 12
                 ? "above" : "below";
         }
-        control.trigger.setAttribute("aria-expanded", String(open));
-        reveal(control.menu, open, animate, "menu");
+        control.trigger?.setAttribute("aria-expanded", String(open));
+        if (control.menu) reveal(control.menu, open, animate, "menu");
         if (!open && categoryMenuOpen === control) categoryMenuOpen = null;
         if (!focus) return;
         if (open) {
             (control.options.find(option => option.dataset.categoryValue === control.select.value)
                 || control.options[0])?.focus();
         } else {
-            control.trigger.focus();
+            control.trigger?.focus();
         }
     }
 
@@ -575,8 +820,8 @@
         if (!control.options.some(option => option.dataset.categoryValue === value)) return;
         control.changedValue = value;
         if (control.select.multiple) {
-            const option = Array.from(control.select.options).find(option => option.value === value);
-            option.selected = !option.selected;
+            const option = Array.from(control.select.options).find(opt => opt.value === value);
+            if (option) option.selected = !option.selected;
         } else {
             control.select.value = value;
         }
@@ -585,153 +830,162 @@
         if (!control.select.multiple) setCategoryMenuOpen(control, false, true);
     }
 
-    /** @returns {void} */
-    function clearDropTargets() {
-        nodes.list.querySelectorAll(".folder-drop-target").forEach(target => {
-            target.classList.remove("folder-drop-target");
+    /** @param {CategorySelect} control @param {() => void} onChange @returns {void} */
+    function bindCategorySelect(control, onChange) {
+        if (!control?.trigger || !control.menu || !control.select) return;
+        control.trigger.addEventListener("click", () => {
+            const open = control.trigger.getAttribute("aria-expanded") === "true";
+            setCategoryMenuOpen(control, !open);
         });
-        nodes.list.querySelectorAll(".drop-before, .drop-after").forEach(target => {
-            target.classList.remove("drop-before", "drop-after");
+        control.trigger.addEventListener("keydown", event => {
+            if (!["ArrowDown", "ArrowUp", "Enter", " "].includes(event.key)) return;
+            event.preventDefault();
+            setCategoryMenuOpen(control, true, true);
         });
-        nodes.list.querySelectorAll(".root-drop-target").forEach(target => {
-            target.classList.remove("root-drop-target");
+        control.menu.addEventListener("click", event => {
+            const option = event.target.closest("[data-category-value]");
+            if (option) selectCategoryOption(control, option.dataset.categoryValue);
+        });
+        control.menu.addEventListener("keydown", event => {
+            if (event.key === "Escape") {
+                event.preventDefault();
+                setCategoryMenuOpen(control, false, true);
+                return;
+            }
+            if (event.key === "Tab") {
+                setCategoryMenuOpen(control, false);
+                return;
+            }
+            if (event.key === "Enter" || event.key === " ") {
+                event.preventDefault();
+                const option = /** @type {HTMLButtonElement} */ (document.activeElement);
+                if (option?.dataset?.categoryValue !== undefined) {
+                    selectCategoryOption(control, option.dataset.categoryValue);
+                }
+                return;
+            }
+            if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+            event.preventDefault();
+            let index = control.options.indexOf(document.activeElement);
+            if (event.key === "Home") index = 0;
+            if (event.key === "End") index = control.options.length - 1;
+            if (event.key === "ArrowDown") index = (index + 1) % control.options.length;
+            if (event.key === "ArrowUp") index = (index - 1 + control.options.length) % control.options.length;
+            control.options[index]?.focus();
+        });
+        control.select.addEventListener("change", () => {
+            syncCategorySelect(control);
+            onChange();
         });
     }
 
-    /** @returns {Map<Element, number>} */
-    function captureCoordinatePositions() {
-        const positions = new Map();
-        nodes.list.querySelectorAll(".coordinate-item:not(.dragging)").forEach(item => {
-            positions.set(item, item.getBoundingClientRect().top);
-        });
-        return positions;
-    }
+    // ==================== 54 格暖箱金 3D 图标双箱预览 ====================
+    /** @param {Object<string, HTMLElement>} fields */
+    function showArrangement(fields) {
+        const order = fields["arrangement"]?.value || "none";
+        const byPercent = fields["quota-unit"]?.value === "percent";
+        const amount = byPercent
+            ? (fields["bulk-percent"]?.valueAsNumber ?? 50)
+            : (fields["bulk-stacks"]?.valueAsNumber ?? 27);
+        const safeAmount = Number.isFinite(amount) ? amount : (byPercent ? 50 : 27);
+        const reserve = Math.min(54, Math.max(0, Math.floor(byPercent ? safeAmount * 54 / 100 : safeAmount)));
+        const boxQuota = 54 - reserve;
 
-    /** @param {Map<Element, number>} previous @returns {void} */
-    function animateCoordinateShift(previous) {
-        const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
-        if (reduced || !Element.prototype.animate) return;
-        nodes.list.querySelectorAll(".coordinate-item:not(.dragging)").forEach(item => {
-            const before = previous.get(item);
-            if (before === undefined) return;
-            const delta = before - item.getBoundingClientRect().top;
-            if (Math.abs(delta) < 1) return;
-            item.animate(
-                [{transform: `translateY(${delta}px)`}, {transform: "translateY(0)"}],
-                {duration: 220, easing: "cubic-bezier(0.16, 1, 0.3, 1)"}
-            );
-        });
-    }
-
-    /** @param {HTMLElement} host @param {HTMLElement|null} before
-     * @param {string} text @param {string} location @returns {void} */
-    function movePlaceholder(host, before, text, location) {
-        if (!dropPlaceholder) return;
-        if (placeholderLocation === location) return;
-        const previous = captureCoordinatePositions();
-        placeholderLocation = location;
-        dropPlaceholder.textContent = text;
-        if (before) before.before(dropPlaceholder);
-        else host.append(dropPlaceholder);
-        animateCoordinateShift(previous);
-    }
-
-    /** @param {HTMLElement} host @param {number} clientY
-     * @returns {HTMLElement|null} */
-    function coordinateDropTarget(host, clientY) {
-        return Array.from(host.querySelectorAll(
-            ":scope > .coordinate-item:not(.dragging)"
-        )).find(item => clientY < item.getBoundingClientRect().top
-            + item.getBoundingClientRect().height / 2) || null;
-    }
-
-    /** @param {string} folderId @param {string} [beforeId] @returns {boolean} */
-    function placeDraggedCoordinate(folderId, beforeId = "") {
-        const sourceIndex = coordinates.findIndex(value => value.id === draggedId);
-        if (sourceIndex < 0) return false;
-        const [moved] = coordinates.splice(sourceIndex, 1);
-        moved.folderId = folderId;
-        const targetIndex = beforeId
-            ? coordinates.findIndex(value => value.id === beforeId)
-            : -1;
-        coordinates.splice(targetIndex < 0 ? coordinates.length : targetIndex, 0, moved);
-        return true;
-    }
-
-    /** @param {string} kind @returns {string} */
-    function kindLabel(kind) {
-        return {
-            point: "坐标点",
-            region: "区域",
-            "category-zone": "分类区"
-        }[kind] || "坐标点";
-    }
-
-    /** @returns {CoordinateCorner} */
-    function emptyCorner() {
-        return {x: 0, y: 64, z: 0};
-    }
-
-    /** @returns {CoordinateRegion} */
-    function emptyRegion() {
-        return {first: emptyCorner(), second: emptyCorner()};
-    }
-
-    /** @param {CoordinateRegion} region @returns {CoordinateRegion} */
-    function cloneRegion(region) {
-        return {first: {...region.first}, second: {...region.second}};
-    }
-
-    /** @returns {CategoryBinding} */
-    function emptyBinding() {
-        return {
-            id: nextId(),
-            name: "",
-            markerRegion: emptyRegion(),
-            storageRegion: emptyRegion()
-        };
-    }
-
-    /** @returns {CategoryOptions} */
-    function defaultCategoryOptions() {
-        return {
-            scopeMode: "single",
-            recognitionMode: "marker",
-            unstackableOverflowRef: "",
-            storageMethod: "bulk",
-            noCacheLocation: "inside-box",
-            ignoreSupportBlock: false,
-            supportBlock: "",
-            cacheDestination: "",
-            expansionDirection: "AUTO",
-            expansionStep: 1,
-            bulkStacks: 27,
-            refillLoose: false,
-            refillLooseFullBoxes: false,
-            perItemLooseStacks: 3,
-            ignoreMarkerPositions: false,
-            ignoredMarkerPositions: [],
-            ignoreRepeatedBlocks: false,
-            multiItemBindingsEnabled: false,
-            multiItemBindings: []
-        };
-    }
-
-    /** @param {HTMLElement} card @param {boolean} open @returns {void} */
-    function setCategoryBindingOpen(card, open) {
-        card.dataset.collapsed = String(!open);
-        const toggle = card.querySelector(".category-binding-toggle");
-        const body = card.querySelector(".category-binding-card-body");
-        toggle.setAttribute("aria-expanded", String(open));
-        toggle.setAttribute("aria-label", `${open ? "收起" : "展开"}绑定组`);
-        if (!open && categoryMenuOpen && card.contains(categoryMenuOpen.wrap)) {
-            setCategoryMenuOpen(categoryMenuOpen, false, false, false);
+        if (fields["bulk-range"]) {
+            fields["bulk-range"].max = byPercent ? "100" : "54";
+            fields["bulk-range"].value = String(Math.max(0, Math.min(byPercent ? 100 : 54, Math.round(safeAmount))));
         }
-        reveal(body, open, true);
+        if (fields["arrangement-desc"]) {
+            fields["arrangement-desc"].textContent = ARRANGEMENT_DESC[order] || ARRANGEMENT_DESC.none;
+        }
+        if (fields["quota-summary"]) {
+            fields["quota-summary"].innerHTML =
+                `<span class="chest-preview-legend">`
+                + `<span class="chest-preview-legend-item">${LOOSE_3D_SVG}<span>散货 ${reserve}</span></span>`
+                + `<span class="chest-preview-legend-item">${BOX_3D_SVG}<span>盒子 ${boxQuota}</span></span>`
+                + `</span>`;
+        }
+
+        const preview = fields["chest-preview"];
+        if (!preview) return;
+        preview.hidden = false;
+
+        /** @type {Array<""|"loose"|"box">} */
+        const slots = new Array(54).fill("");
+        if (order === "none") {
+            for (let i = 0; i < reserve; i++) slots[i] = "loose";
+            for (let i = reserve; i < 54; i++) slots[i] = "box";
+        } else {
+            const boxesFirst = order.endsWith("-box");
+            const looseUsed = reserve > 0 ? Math.max(1, Math.round(reserve * 0.65)) : 0;
+            const boxUsed = boxQuota > 0 ? Math.max(1, Math.round(boxQuota * 0.45)) : 0;
+            if (order.startsWith("fixed")) {
+                if (boxesFirst) {
+                    for (let i = 0; i < Math.min(boxQuota, boxUsed); i++) slots[i] = "box";
+                    for (let i = 0; i < Math.min(reserve, looseUsed); i++) slots[boxQuota + i] = "loose";
+                } else {
+                    for (let i = 0; i < Math.min(reserve, looseUsed); i++) slots[i] = "loose";
+                    for (let i = 0; i < Math.min(boxQuota, boxUsed); i++) slots[reserve + i] = "box";
+                }
+            } else {
+                // compact
+                let cursor = 0;
+                const seq = boxesFirst
+                    ? [["box", boxUsed], ["loose", looseUsed]]
+                    : [["loose", looseUsed], ["box", boxUsed]];
+                for (const [kind, count] of seq) {
+                    for (let i = 0; i < count && cursor < 54; i++, cursor++) {
+                        slots[cursor] = kind;
+                    }
+                }
+            }
+        }
+
+        const upper = document.createElement("div");
+        upper.className = "chest-preview-half";
+        const divider = document.createElement("div");
+        divider.className = "chest-preview-divider";
+        const lower = document.createElement("div");
+        lower.className = "chest-preview-half";
+
+        for (let i = 0; i < 54; i++) {
+            const cell = document.createElement("div");
+            cell.className = "chest-preview-slot";
+            if (slots[i] === "loose") {
+                cell.classList.add("is-loose");
+                cell.innerHTML = LOOSE_3D_SVG;
+            } else if (slots[i] === "box") {
+                cell.classList.add("is-box");
+                cell.innerHTML = BOX_3D_SVG;
+            }
+            (i < 27 ? upper : lower).append(cell);
+        }
+        preview.replaceChildren(upper, divider, lower);
     }
 
-    /** @param {CategoryOptions} options @param {CategoryOptionsContext} [context]
-     * @returns {void} */
+    /** Sync dynamic first-visible markers so pure-box mode has NO top border above cache row */
+    function syncStorageParamBorders() {
+        const container = nodes.scanStorage;
+        if (!container) return;
+        const method = globalCategoryContext.fields["storage-method"]?.value || "bulk";
+        container.dataset.empty = String(method === "bulk");
+        let foundFirst = false;
+        for (const child of Array.from(container.children)) {
+            if (child.classList.contains("coord-inline-drawer")) continue;
+            child.removeAttribute("data-first-visible");
+            const inner = child.classList.contains("category-option-reveal")
+                ? child.firstElementChild : child;
+            inner?.removeAttribute?.("data-first-visible");
+            const isHidden = child.hidden || child.dataset.collapsed === "true" || child.inert;
+            if (!isHidden && !foundFirst) {
+                foundFirst = true;
+                child.dataset.firstVisible = "true";
+                if (inner) inner.dataset.firstVisible = "true";
+            }
+        }
+    }
+
+    /** @param {CategoryOptions} options @param {object} [context] */
     function writeCategoryOptions(options, context = globalCategoryContext) {
         const values = {...defaultCategoryOptions(), ...options};
         values.bulkStacks = options.bulkStacks ?? 27;
@@ -771,7 +1025,7 @@
         updateCategoryOptionState(context, false);
     }
 
-    /** @param {CategoryOptionsContext} [context] @returns {CategoryOptions} */
+    /** @param {object} [context] @returns {CategoryOptions} */
     function readCategoryOptions(context = globalCategoryContext) {
         const fields = context.fields;
         return {
@@ -796,16 +1050,17 @@
             bulkPercent: fields["quota-unit"].value === "percent" ? fields["bulk-percent"].valueAsNumber : null,
             arrangement: fields["arrangement"].value,
             refillLoose: fields["refill-loose"].checked,
-            refillLooseFullBoxes: fields["refill-full"].checked,
+            refillLooseFullBoxes: fields["refill-full"].checked
         };
     }
 
-    /** @param {CategoryOptionsContext} [context] @param {boolean} [animate] @returns {void} */
+    /** @param {object} [context] @param {boolean} [animate] */
     function updateCategoryOptionState(context = globalCategoryContext, animate = true) {
         const fields = context.fields;
         const perItemSelected = fields["storage-method"].value === "per-item";
         fields["per-item-stacks"].disabled = !perItemSelected || context.active === false;
         reveal(fields["per-item-row"], perItemSelected, animate);
+
         const mixedStorage = fields["storage-method"].value === "mixed";
         const percent = fields["quota-unit"].value === "percent";
         const off = !mixedStorage || context.active === false;
@@ -814,18 +1069,26 @@
         fields["bulk-stacks"].disabled = off || percent;
         fields["bulk-percent"].disabled = off || !percent;
         fields["quota-unit"].disabled = fields["arrangement"].disabled = off;
+        if (fields["bulk-range"]) fields["bulk-range"].disabled = off;
+        context.quotaUnitButtons?.forEach(btn => {
+            btn.disabled = off;
+            btn.setAttribute("aria-checked", String(btn.dataset.quotaUnit === fields["quota-unit"].value));
+        });
         reveal(fields["arrangement-row"], mixedStorage, animate);
         showArrangement(fields);
         reveal(fields["bulk-ratio-row"], mixedStorage, animate);
+
         const refillEnabled = mixedStorage && fields["refill-loose"].checked;
         fields["refill-loose"].disabled = !mixedStorage || context.active === false;
         fields["refill-full"].disabled = !refillEnabled || context.active === false;
         reveal(fields["refill-loose-row"], mixedStorage, animate);
         reveal(fields["refill-full-row"], refillEnabled, animate);
+
         const hasStorageLocation = ["mixed", "box"].includes(fields["storage-method"].value);
         fields["no-cache-location"].disabled = !hasStorageLocation;
         context.selects.forEach(syncCategorySelect);
         reveal(fields["no-cache-row"], hasStorageLocation, animate);
+
         if (context === globalCategoryContext) {
             const currentMethod = fields["storage-method"].value;
             nodes.storageCards.forEach(card => {
@@ -834,7 +1097,9 @@
             if (nodes.storageBulkNote) {
                 nodes.storageBulkNote.hidden = currentMethod !== "bulk";
             }
+            syncStorageParamBorders();
         }
+
         const ignoreSupport = fields["ignore-support"].checked;
         fields["support-expand"].hidden = !ignoreSupport;
         fields["support-expand"].disabled = !ignoreSupport;
@@ -849,26 +1114,28 @@
         updateUnstackableMode(context, animate);
     }
 
-    /** @param {CategoryOptionsContext} context @param {boolean} animate @returns {void} */
+    /** @param {object} context @param {boolean} animate */
     function updateUnstackableMode(context, animate) {
         const global = context === globalCategoryContext;
         const scanning = document.querySelector("#category-setup-mode")?.value === "scan";
-        const unstackable = !scanning && globalCategoryContext.fields["recognition-mode"].value
-            === "unstackable";
+        const unstackable = !scanning && globalCategoryContext.fields["recognition-mode"].value === "unstackable";
         const scopeRow = context.fields["scope-mode"].closest(".category-option-row");
-        scopeRow.hidden = scanning;
-        scopeRow.inert = scanning;
+        if (scopeRow) {
+            scopeRow.hidden = scanning;
+            scopeRow.inert = scanning;
+        }
         const recognition = context.selects.find(item => item.key === "recognitionMode");
-        const localRecognition = recognition.wrap.closest(".category-option-row");
-        if (!global) {
+        const localRecognition = recognition?.wrap?.closest(".category-option-row");
+        if (recognition && !global) {
             for (const option of recognition.menu.children) {
                 option.hidden = option.dataset.categoryValue === "unstackable";
             }
-            recognition.options = Array.from(recognition.menu.children)
-                .filter(option => !option.hidden);
+            recognition.options = Array.from(recognition.menu.children).filter(opt => !opt.hidden);
         }
-        localRecognition.hidden = scanning || (!global && unstackable);
-        localRecognition.inert = scanning || (!global && unstackable);
+        if (localRecognition) {
+            localRecognition.hidden = scanning || (!global && unstackable);
+            localRecognition.inert = scanning || (!global && unstackable);
+        }
         for (const key of ["recognition-expand", "recognition-panel"]) {
             const element = context.fields[key];
             if (!element) continue;
@@ -893,21 +1160,23 @@
             }
         }
         const bindingsRow = context.fields["multi-bindings"].closest(".category-option-row");
-        bindingsRow.hidden = unstackable;
-        bindingsRow.inert = unstackable;
+        if (bindingsRow) {
+            bindingsRow.hidden = unstackable;
+            bindingsRow.inert = unstackable;
+        }
         reveal(context.fields["bindings-panel"], !unstackable
             && context.fields["multi-bindings"].checked && context.bindingsExpanded, animate);
         context.fields["unstackable-overflow"].disabled = !global || !unstackable;
         reveal(context.fields["unstackable-overflow-row"], global && unstackable, animate);
         if (categoryMenuOpen && (categoryMenuOpen.wrap.closest("[inert]")
-                || categoryMenuOpen.trigger.disabled)) {
+                || categoryMenuOpen.trigger?.disabled)) {
             setCategoryMenuOpen(categoryMenuOpen, false, false, false);
         }
         context.selects.forEach(syncCategorySelect);
     }
 
-    /** @param {CategoryOptionsContext} context @returns {boolean} */
-    function validateCategoryOptions(context) {
+    /** @param {object} context @param {boolean} [silent] @returns {boolean} */
+    function validateCategoryOptions(context, silent = false) {
         if (context.active === false) return true;
         const fields = context.fields;
         if (fields["storage-method"].value === "mixed") {
@@ -915,42 +1184,44 @@
             const stacks = percent ? 0 : fields["bulk-stacks"].valueAsNumber;
             if (percent && !fields["bulk-percent"].checkValidity()) return false;
             if (!Number.isInteger(stacks) || stacks < 0 || stacks > 54) {
-                setStatus("散货占比请填写 0 到 54 之间的整数组数。", "error");
+                if (!silent) setStatus("散货占比请填写 0 到 54 之间的整数组数。", "error");
                 return false;
             }
         }
         if (fields["storage-method"].value === "per-item") {
             const stacks = fields["per-item-stacks"].valueAsNumber;
             if (!Number.isInteger(stacks) || stacks < 1 || stacks > 54) {
-                setStatus("每种物品保留散货请填写 1 到 54 之间的整数组数。", "error");
+                if (!silent) setStatus("每种物品保留散货请填写 1 到 54 之间的整数组数。", "error");
                 return false;
             }
         }
         return globalCategoryContext.fields["recognition-mode"].value === "unstackable"
-            || validateCustomRules(context);
+            || validateCustomRules(context, silent);
     }
 
-    /** @param {CategoryOptionsContext} context @returns {void} */
+    /** @param {object} context */
     function syncCategoryOptionSummaries(context) {
         const fields = context.fields;
         const enabled = ["ignore-support", "ignore-positions", "ignore-repeated"]
             .filter(key => fields[key].checked).length;
-        fields["recognition-summary"].textContent = enabled ? `已启用 ${enabled} 项` : "未启用";
+        if (fields["recognition-summary"]) {
+            fields["recognition-summary"].textContent = enabled ? `已启用 ${enabled} 项` : "未启用";
+        }
         const rules = fields["rules-list"].children.length;
-        fields["bindings-summary"].textContent = fields["multi-bindings"].checked
-            ? `${rules} 条规则` : (rules ? `已关闭 · ${rules} 条规则` : "未启用");
+        if (fields["bindings-summary"]) {
+            fields["bindings-summary"].textContent = fields["multi-bindings"].checked
+                ? `${rules} 条规则` : (rules ? `已关闭 · ${rules} 条规则` : "未启用");
+        }
     }
 
-    /** @param {CategoryOptionsContext} context @param {boolean} open
-     * @param {boolean} [animate] @returns {void} */
+    /** @param {object} context @param {boolean} open @param {boolean} [animate] */
     function setRecognitionGroupOpen(context, open, animate = true) {
         context.recognitionExpanded = open;
-        context.fields["recognition-expand"].setAttribute("aria-expanded", String(open));
+        context.fields["recognition-expand"]?.setAttribute("aria-expanded", String(open));
         reveal(context.fields["recognition-panel"], open, animate);
     }
 
-    /** @param {HTMLElement} host @param {string} title @param {HTMLElement} control
-     * @param {string} [help] @returns {HTMLElement} */
+    /** @param {HTMLElement} host @param {string} title @param {HTMLElement} control @param {string} [help] */
     function appendRuleField(host, title, control, help = "") {
         const row = document.createElement("div");
         row.className = "category-option-row";
@@ -972,7 +1243,7 @@
     function parseStrictCoordinateTriple(raw) {
         const text = String(raw ?? "").trim();
         if (!text) return null;
-        if (S.isSetblockCommand(text)) return S.parseCoordinateTriple(text);
+        if (S.isSetblockCommand?.(text)) return S.parseCoordinateTriple(text);
         const cleaned = text.replace(/\b[xyz]\s*[:=：]?\s*/gi, " ").replace(/[()\[\]{}（）【】]/g, " ");
         const tokens = cleaned.split(/[\s,，;；/]+/).filter(Boolean);
         if (tokens.length !== 3) return null;
@@ -980,49 +1251,13 @@
         for (const token of tokens) {
             if (!/^[+-]?\d+$/.test(token)) return null;
             const parsed = Number(token);
-            if (!Number.isInteger(parsed) || parsed < -2147483648 || parsed > 2147483647) {
-                return null;
-            }
+            if (!Number.isInteger(parsed) || parsed < -2147483648 || parsed > 2147483647) return null;
             values.push(parsed);
         }
         return values;
     }
 
-    async function importProjection(target) {
-        if (busy || !S.isConnected()) return;
-        const request = Symbol();
-        projectionRequest = request;
-        const current = () => request === projectionRequest && nodes.form.isConnected && !busy;
-        setStatus("正在读取投影选区…");
-        try {
-            const area = await S.request("/v1/coordinates/litematica");
-            if (!current()) return;
-            const fields = target === "overall" ? nodes.categoryOverall : nodes.region;
-            const point = target === "first" || target === "second";
-            const corners = point ? [target] : ["first", "second"];
-            const entries = corners.flatMap(key => ["x", "y", "z"].map(axis => ({
-                input: (point ? nodes : fields[key])[axis],
-                value: area?.[key + axis.toUpperCase()]
-            })));
-            if (entries.some(({value}) => !Number.isInteger(value) || value < -2147483648 || value > 2147483647)) {
-                throw new Error("投影角点无效，请检查选区或手动填写。");
-            }
-            // Apply the complete bounds before notifying the layout editor of the change.
-            for (const {input, value} of entries) input.value = String(value);
-            projectionRequest = null;
-            entries[0].input.dispatchEvent(new Event("input", {bubbles: true}));
-            entries[0].input.dispatchEvent(new Event("change", {bubbles: true}));
-            if (target !== "overall" || nodes.status.dataset.scanBlocked !== "true") {
-                setStatus("已填入投影坐标，请核对后保存。", "success");
-            }
-        } catch (error) {
-            if (current()) setStatus(error.message || "读取投影选区失败，请手动填写。", "error");
-        } finally {
-            if (projectionRequest === request) projectionRequest = null;
-        }
-    }
-
-    /** @param {...HTMLInputElement} inputs @returns {void} */
+    /** @param {...HTMLInputElement} inputs */
     function bindValidatedCoordinateTriple(...inputs) {
         if (inputs.length !== 3 || inputs.some(input => !input)) return;
         if (inputs.some(input => input.dataset.validatedTriple === "true")) return;
@@ -1053,6 +1288,44 @@
         }
     }
 
+    async function importProjection(target) {
+        if (busy || !S.isConnected()) return;
+        const request = Symbol();
+        projectionRequest = request;
+        const current = () => request === projectionRequest && nodes.form.isConnected && !busy;
+        setSaveIndicator("正在读取投影选区…");
+        try {
+            const area = await S.request("/v1/coordinates/litematica");
+            if (!current()) return;
+            const fields = target === "overall" ? nodes.categoryOverall : nodes.region;
+            const point = target === "first" || target === "second";
+            const corners = point ? [target] : ["first", "second"];
+            const entries = corners.flatMap(key => ["x", "y", "z"].map(axis => ({
+                input: (point ? nodes : fields[key])[axis],
+                value: area?.[key + axis.toUpperCase()]
+            })));
+            if (entries.some(({value}) => !Number.isInteger(value) || value < -2147483648 || value > 2147483647)) {
+                throw new Error("投影角点无效，请检查选区或手动填写。");
+            }
+            for (const {input, value} of entries) input.value = String(value);
+            projectionRequest = null;
+            entries[0].input.dispatchEvent(new Event("input", {bubbles: true}));
+            entries[0].input.dispatchEvent(new Event("change", {bubbles: true}));
+            updateMetaPill();
+            if (target !== "overall") {
+                scheduleAutoSave(0);
+                setSaveIndicator("已填入投影坐标", "", true);
+            } else if (nodes.status.dataset.scanBlocked !== "true") {
+                setSaveIndicator("已填入总选区投影坐标", "", true);
+            }
+        } catch (error) {
+            if (current()) setStatus(error.message || "读取投影选区失败，请手动填写。", "error");
+        } finally {
+            if (projectionRequest === request) projectionRequest = null;
+        }
+    }
+
+    // ==================== 识别规则：排除坐标与多物品绑定 ====================
     /** @param {CoordinateCorner} position @returns {HTMLElement} */
     function createRulePosition(position) {
         const row = document.createElement("div");
@@ -1083,28 +1356,26 @@
             row.querySelector(`[data-position-axis="${axis}"]`).valueAsNumber]));
     }
 
-    /** @param {CategoryOptionsContext} context @param {CoordinateCorner} [position]
-     * @returns {void} */
+    /** @param {object} context @param {CoordinateCorner} [position] */
     function appendExcludedPosition(context, position = emptyCorner()) {
         const row = document.createElement("div");
         row.className = "category-position-entry";
         const remove = document.createElement("button");
         remove.type = "button";
-        remove.className = "ghost danger";
+        remove.className = "coord-btn coord-btn-danger coord-btn-sm";
         remove.textContent = "删除";
         remove.setAttribute("aria-label", "删除排除坐标");
         remove.addEventListener("click", () => {
             row.remove();
             dirty = true;
             scanEditor?.markChanged();
-            context.fields["add-position"].focus();
+            context.fields["add-position"]?.focus();
         });
         row.append(createRulePosition(position), remove);
         context.fields["positions-list"].append(row);
     }
 
-    /** @param {string} value @param {string[][]|null} [choices]
-     * @param {string} [label] @returns {CategorySelect} */
+    /** @param {string} value @param {string[][]|null} [choices] @param {string} [label] */
     function createRuleTargetSelect(value, choices = null, label = "绑定目标") {
         const wrap = document.createElement("div");
         wrap.className = "category-select-wrap";
@@ -1159,12 +1430,12 @@
         }
         select.value = value;
         wrap.append(select, trigger, menu);
-        return {key: "bindingTarget", select, wrap, trigger, current, menu,
-            options: Array.from(menu.children)};
+        return {
+            key: "bindingTarget", select, wrap, trigger, current, menu,
+            options: Array.from(menu.children)
+        };
     }
 
-    /** @param {string[]} values @param {string[][]} choices
-     * @param {(values: string[], changed: string) => string[]} changed @returns {object} */
     function createStandingSelect(values, choices, changed) {
         const control = createRuleTargetSelect("", choices, "识别区与储存区（可多选）");
         control.wrap.dataset.categorySelect = "standingTarget";
@@ -1183,36 +1454,31 @@
             syncCategorySelect(control);
         });
         syncCategorySelect(control);
-        return {root: control.wrap, trigger: control.trigger,
+        return {
+            root: control.wrap, trigger: control.trigger,
             close: () => {
                 if (categoryMenuOpen === control) {
                     setCategoryMenuOpen(control, false, false, false);
                 }
-            }};
+            }
+        };
     }
 
-    /** @returns {object[]} */
     function standingBindingChoices() {
         return Array.from(nodes.categoryBindings.children, (card, index) => ({
             id: card.dataset.bindingId,
-            name: card.querySelector(".category-binding-name").value.trim()
-                || `绑定组 ${index + 1}`
+            name: card.querySelector(".category-binding-name").value.trim() || `绑定组 ${index + 1}`
         }));
     }
 
-    /** @param {HTMLElement} form @returns {void} */
     function syncItemBindingHeading(form) {
         const name = form.querySelector('[data-rule-field="name"]').value.trim() || "未命名规则";
         const ids = form.querySelector("textarea").value.trim().split(/\s+/).filter(Boolean);
         form.querySelector(".category-rule-count").textContent = `${new Set(ids).size} 项物品`;
         const action = form.dataset.collapsed === "true" ? "展开" : "收起";
-        form.querySelector(".category-rule-toggle").setAttribute(
-            "aria-label", `${action}物品绑定：${name}`
-        );
+        form.querySelector(".category-rule-toggle").setAttribute("aria-label", `${action}物品绑定：${name}`);
     }
 
-    /** @param {HTMLElement} form @param {boolean} open @param {boolean} [animate]
-     * @returns {void} */
     function setItemBindingOpen(form, open, animate = true) {
         form.dataset.collapsed = String(!open);
         form.querySelector(".category-rule-toggle").setAttribute("aria-expanded", String(open));
@@ -1223,8 +1489,6 @@
         syncItemBindingHeading(form);
     }
 
-    /** @param {CategoryOptionsContext} context @param {CategoryItemBinding} [rule]
-     * @returns {void} */
     function appendItemBinding(context, rule = {
         name: "", targetType: "marker-id", markerId: "", position: emptyCorner(), itemIds: "",
         expanded: true
@@ -1236,8 +1500,7 @@
         const toggle = document.createElement("button");
         toggle.type = "button";
         toggle.className = "category-rule-toggle";
-        toggle.append(globalCategoryContext.fields["bindings-expand"]
-            .querySelector("svg").cloneNode(true));
+        toggle.append(globalCategoryContext.fields["bindings-expand"].querySelector("svg").cloneNode(true));
         const body = document.createElement("div");
         body.className = "category-rule-body";
         body.id = `${nextId()}-rule-body`;
@@ -1253,7 +1516,7 @@
         name.value = rule.name;
         const remove = document.createElement("button");
         remove.type = "button";
-        remove.className = "ghost danger";
+        remove.className = "coord-btn coord-btn-danger coord-btn-sm category-rule-remove";
         remove.textContent = "删除规则";
         const count = document.createElement("span");
         count.className = "category-rule-count";
@@ -1312,22 +1575,21 @@
             dirty = true;
             scanEditor?.markChanged();
             syncCategoryOptionSummaries(context);
-            context.fields["add-rule"].focus();
+            context.fields["add-rule"]?.focus();
         });
         context.fields["rules-list"].append(form);
         setItemBindingOpen(form, Boolean(rule.expanded), false);
     }
 
-    /** @param {HTMLElement} form @returns {CategoryItemBinding} */
     function readItemBinding(form) {
-        /** @param {string} key @returns {string} */
         const read = key => form.querySelector(`[data-rule-field="${key}"]`).value;
-        return {name: read("name"), targetType: read("targetType"), markerId: read("markerId"),
+        return {
+            name: read("name"), targetType: read("targetType"), markerId: read("markerId"),
             position: readRulePosition(form), itemIds: read("itemIds"),
-            expanded: form.dataset.collapsed === "false"};
+            expanded: form.dataset.collapsed === "false"
+        };
     }
 
-    /** @param {CategoryOptionsContext} context @param {boolean} [animate] @returns {void} */
     function updateCustomRuleState(context, animate = true) {
         const fields = context.fields;
         for (const [key, toggle, stateKey, title] of [
@@ -1376,14 +1638,12 @@
         syncCategoryOptionSummaries(context);
     }
 
-    /** @param {CoordinateCorner} position @returns {boolean} */
     function validRulePosition(position) {
         return Object.values(position).every(value => Number.isInteger(value)
             && value >= -2147483648 && value <= 2147483647);
     }
 
-    /** @param {CategoryOptionsContext} context @returns {boolean} */
-    function validateCustomRules(context) {
+    function validateCustomRules(context, silent = false) {
         const options = readCategoryOptions(context);
         let message = "";
         let invalidRule = null;
@@ -1424,28 +1684,31 @@
             }
         }
         if (!message) return true;
-        if (invalidRule !== null) {
-            context.bindingsExpanded = true;
-            updateCustomRuleState(context, false);
-            setItemBindingOpen(context.fields["rules-list"].children[invalidRule], true, false);
-        } else if (invalidPositions) {
-            context.recognitionExpanded = true;
-            context.positionsExpanded = true;
-            updateCustomRuleState(context, false);
+        if (!silent) {
+            if (invalidRule !== null) {
+                context.bindingsExpanded = true;
+                updateCustomRuleState(context, false);
+                setItemBindingOpen(context.fields["rules-list"].children[invalidRule], true, false);
+            } else if (invalidPositions) {
+                context.recognitionExpanded = true;
+                context.positionsExpanded = true;
+                updateCustomRuleState(context, false);
+            }
+            setStatus(message, "error");
         }
-        setStatus(message, "error");
         return false;
     }
 
-    /** @returns {CategoryOptions} */
+    // ==================== 绑定组卡片与站位 ====================
     function bindingDefaultOptions() {
         const options = readCategoryOptions();
-        return {...options, unstackableOverflowRef: "",
-            recognitionMode: options.recognitionMode === "unstackable"
-                ? "marker" : options.recognitionMode};
+        return {
+            ...options,
+            unstackableOverflowRef: "",
+            recognitionMode: options.recognitionMode === "unstackable" ? "marker" : options.recognitionMode
+        };
     }
 
-    /** @param {CategoryBinding} binding @returns {CategoryOptionsContext} */
     function createBindingOptions(binding) {
         const root = bindingOptionsTemplate.cloneNode(true);
         root.querySelector("#category-standing-settings")?.remove();
@@ -1463,9 +1726,7 @@
                 }
             }
         });
-        root.querySelectorAll("[data-menu-open]").forEach(row => {
-            row.removeAttribute("data-menu-open");
-        });
+        root.querySelectorAll("[data-menu-open]").forEach(row => row.removeAttribute("data-menu-open"));
         root.querySelectorAll(".category-select-menu").forEach(menu => {
             menu.hidden = true;
             menu.inert = true;
@@ -1479,8 +1740,18 @@
         return context;
     }
 
-    /** @param {HTMLElement} host @param {string} title @param {string} regionKind
-     * @param {string} bindingId @param {CoordinateRegion} region @returns {void} */
+    function setCategoryBindingOpen(card, open) {
+        card.dataset.collapsed = String(!open);
+        const toggle = card.querySelector(".category-binding-toggle");
+        const body = card.querySelector(".category-binding-card-body");
+        toggle.setAttribute("aria-expanded", String(open));
+        toggle.setAttribute("aria-label", `${open ? "收起" : "展开"}绑定组`);
+        if (!open && categoryMenuOpen && card.contains(categoryMenuOpen.wrap)) {
+            setCategoryMenuOpen(categoryMenuOpen, false, false, false);
+        }
+        reveal(body, open, true);
+    }
+
     function appendBindingRegion(host, title, regionKind, bindingId, region) {
         const fieldset = document.createElement("fieldset");
         fieldset.className = "coordinate-region-card";
@@ -1509,28 +1780,24 @@
         }
         fieldset.append(legend, fields);
         for (const corner of ["first", "second"]) {
-            bindValidatedCoordinateTriple(...fields.querySelectorAll(
-                `[data-binding-corner="${corner}"]`));
+            bindValidatedCoordinateTriple(...fields.querySelectorAll(`[data-binding-corner="${corner}"]`));
         }
         host.append(fieldset);
     }
 
-    /** @param {CategoryBinding} binding @param {number} index @param {boolean} [open]
-     * @returns {HTMLElement} */
     function createCategoryBindingCard(binding, index, open = false) {
         const card = document.createElement("article");
         card.className = "category-binding-card";
         card.dataset.collapsed = String(!open);
         card.dataset.bindingId = binding.id;
         card.originalBinding = binding.original;
+
         const summary = document.createElement("div");
         summary.className = "category-binding-summary";
         const toggle = document.createElement("button");
         toggle.className = "category-binding-toggle";
         toggle.type = "button";
-        toggle.innerHTML = "<svg aria-hidden=\"true\" width=\"16\" height=\"16\" "
-            + "viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" "
-            + "stroke-width=\"1.8\"><path d=\"m6 9 6 6 6-6\"/></svg>";
+        toggle.innerHTML = `<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m6 9 6 6 6-6"/></svg>`;
         toggle.addEventListener("click", () => {
             setCategoryBindingOpen(card, card.dataset.collapsed === "true");
         });
@@ -1538,20 +1805,20 @@
             if (event.target.closest("input, button")) return;
             setCategoryBindingOpen(card, card.dataset.collapsed === "true");
         });
+
         const name = document.createElement("input");
         name.className = "category-binding-name";
         name.type = "text";
         name.maxLength = 40;
         name.value = binding.name || `绑定组 ${index + 1}`;
         name.setAttribute("aria-label", `绑定组 ${index + 1}名称`);
-        name.addEventListener("click", event => {
-            event.stopPropagation();
-        });
+        name.addEventListener("click", event => event.stopPropagation());
         name.addEventListener("keydown", event => event.stopPropagation());
         name.addEventListener("input", () => standingEditor?.refresh());
+
         const remove = document.createElement("button");
         remove.type = "button";
-        remove.className = "ghost danger category-binding-remove";
+        remove.className = "coord-btn coord-btn-danger coord-btn-sm category-binding-remove";
         remove.textContent = "删除此组";
         remove.addEventListener("click", event => {
             event.preventDefault();
@@ -1565,25 +1832,29 @@
             updateCategoryBindingCards();
             scanEditor?.markChanged();
         });
+
         summary.append(toggle, name);
-        const grid = document.createElement("div");
+
         const body = document.createElement("div");
         body.className = "category-binding-card-body";
         body.id = `binding-${binding.id}-body`;
         toggle.setAttribute("aria-controls", body.id);
+
         const content = document.createElement("div");
         content.className = "category-binding-content";
         const context = createBindingOptions(binding);
         bindingOptions.set(card, context);
+
         const detail = document.createElement("div");
         detail.className = "category-binding-options";
         detail.id = `binding-${binding.id}-options`;
         detail.append(context.root);
+
         const override = document.createElement("label");
         override.className = "category-option-switch category-binding-override";
-        const status = document.createElement("span");
-        status.className = "category-binding-override-status";
-        status.textContent = "独立设置";
+        const statusEl = document.createElement("span");
+        statusEl.className = "category-binding-override-status";
+        statusEl.textContent = "独立设置";
         const enabled = document.createElement("input");
         enabled.className = "category-binding-enabled";
         enabled.type = "checkbox";
@@ -1591,11 +1862,11 @@
         enabled.setAttribute("role", "switch");
         enabled.setAttribute("aria-label", `启用绑定组 ${index + 1}独立设置`);
         enabled.setAttribute("aria-controls", detail.id);
-        override.append(status, enabled);
+        override.append(statusEl, enabled);
         override.addEventListener("click", event => event.stopPropagation());
         summary.append(override);
+
         context.initialized = Boolean(binding.categoryOptions);
-        /** @param {boolean} animate @returns {void} */
         const updateOverride = animate => {
             if (enabled.checked && !context.initialized) {
                 writeCategoryOptions(bindingDefaultOptions(), context);
@@ -1604,29 +1875,19 @@
             enabled.setAttribute("aria-expanded", String(enabled.checked));
             context.active = enabled.checked;
             updateCategoryOptionState(context, false);
-            if (!enabled.checked && categoryMenuOpen
-                    && context.root.contains(categoryMenuOpen.wrap)) {
+            if (!enabled.checked && categoryMenuOpen && context.root.contains(categoryMenuOpen.wrap)) {
                 setCategoryMenuOpen(categoryMenuOpen, false, false, false);
             }
             reveal(detail, enabled.checked, animate);
         };
         enabled.addEventListener("change", () => updateOverride(true));
         updateOverride(false);
+
+        const grid = document.createElement("div");
         grid.className = "coordinate-region-grid";
-        appendBindingRegion(
-            grid,
-            "标识物识别区",
-            "marker",
-            binding.id,
-            binding.markerRegion || emptyRegion()
-        );
-        appendBindingRegion(
-            grid,
-            "储存区",
-            "storage",
-            binding.id,
-            binding.storageRegion || emptyRegion()
-        );
+        appendBindingRegion(grid, "标识物识别区", "marker", binding.id, binding.markerRegion || emptyRegion());
+        appendBindingRegion(grid, "储存区", "storage", binding.id, binding.storageRegion || emptyRegion());
+
         const actions = document.createElement("div");
         actions.className = "category-binding-actions";
         actions.append(remove);
@@ -1637,7 +1898,6 @@
         return card;
     }
 
-    /** @returns {void} */
     function updateCategoryBindingCards() {
         const cards = Array.from(nodes.categoryBindings.children);
         cards.forEach((card, index) => {
@@ -1645,9 +1905,9 @@
             card.querySelector(".category-binding-remove").disabled = cards.length <= 1;
         });
         standingEditor?.refresh();
+        updateMetaPill();
     }
 
-    /** @param {CategoryBinding[]} bindings @returns {void} */
     function renderCategoryBindings(bindings) {
         if (categoryMenuOpen) setCategoryMenuOpen(categoryMenuOpen, false, false, false);
         standingEditor = null;
@@ -1658,16 +1918,13 @@
         });
         standingEditor = window.StowlingCategoryStanding.create(values, {
             groups: standingBindingChoices, createSelect: createStandingSelect, reveal,
-            nextId,
-            bindInputs: window.Stowling?.bindCoordinateInputs,
+            nextId, bindInputs: window.Stowling?.bindCoordinateInputs,
             changed: () => { dirty = true; scanEditor?.markChanged(); }
         });
-        document.querySelector("#category-standing-settings")
-            .replaceChildren(standingEditor.root);
+        document.querySelector("#category-standing-settings")?.replaceChildren(standingEditor.root);
         updateCategoryBindingCards();
     }
 
-    /** @returns {void} */
     function addCategoryBinding() {
         dirty = true;
         const index = nodes.categoryBindings.children.length;
@@ -1675,27 +1932,23 @@
         updateCategoryBindingCards();
     }
 
-    /** @param {HTMLElement} card @param {string} regionKind
-     * @returns {CoordinateRegion|null} */
     function readBindingRegion(card, regionKind) {
         const fields = {first: {}, second: {}};
         for (const corner of ["first", "second"]) {
             for (const axis of ["x", "y", "z"]) {
                 fields[corner][axis] = card.querySelector(
-                    `[data-binding-region="${regionKind}"]`
-                        + `[data-binding-corner="${corner}"][data-binding-axis="${axis}"]`
+                    `[data-binding-region="${regionKind}"][data-binding-corner="${corner}"][data-binding-axis="${axis}"]`
                 );
             }
         }
         return readRegionFields(fields);
     }
 
-    /** @returns {CategoryBinding[]|null} */
-    function readCategoryBindings() {
+    function readCategoryBindings(silent = false) {
         const cards = Array.from(nodes.categoryBindings.children);
         if (!cards.length) return null;
         if (standingEditor && !standingEditor.valid()) {
-            setStatus("请为每个站位选择有效的识别区与储存区。", "error");
+            if (!silent) setStatus("请为每个站位选择有效的识别区与储存区。", "error");
             return null;
         }
         const bindings = cards.map((card, index) => {
@@ -1704,8 +1957,7 @@
             if (!markerRegion || !storageRegion) return null;
             return {
                 id: card.dataset.bindingId || nextId(),
-                name: card.querySelector(".category-binding-name").value.trim()
-                    || `绑定组 ${index + 1}`,
+                name: card.querySelector(".category-binding-name").value.trim() || `绑定组 ${index + 1}`,
                 original: card.originalBinding,
                 markerRegion,
                 storageRegion,
@@ -1718,31 +1970,23 @@
         return bindings.some(binding => !binding) ? null : bindings;
     }
 
-    /** @param {{x: HTMLInputElement, y: HTMLInputElement, z: HTMLInputElement}}
-     * fields @param {CoordinateCorner} corner @returns {void} */
     function writeCornerFields(fields, corner) {
         fields.x.value = String(corner.x);
         fields.y.value = String(corner.y);
         fields.z.value = String(corner.z);
     }
 
-    /** @param {{x: HTMLInputElement, y: HTMLInputElement, z: HTMLInputElement}}
-     * fields @returns {CoordinateCorner|null} */
     function readCornerFields(fields) {
         const values = [fields.x.value, fields.y.value, fields.z.value].map(integerValue);
         if (values.some(value => value === null)) return null;
         return {x: values[0], y: values[1], z: values[2]};
     }
 
-    /** @param {{first: object, second: object}} fields
-     * @param {CoordinateRegion} region @returns {void} */
     function writeRegionFields(fields, region) {
         writeCornerFields(fields.first, region.first);
         writeCornerFields(fields.second, region.second);
     }
 
-    /** @param {{first: object, second: object}} fields
-     * @returns {CoordinateRegion|null} */
     function readRegionFields(fields) {
         const first = readCornerFields(fields.first);
         const second = readCornerFields(fields.second);
@@ -1750,105 +1994,546 @@
         return {first, second};
     }
 
-    /** @param {HTMLElement} group @param {boolean} enabled @returns {void} */
     function setFieldGroupEnabled(group, enabled) {
+        if (!group) return;
         group.hidden = !enabled;
         group.querySelectorAll("input, select, textarea, button").forEach(control => {
             control.disabled = !enabled;
         });
     }
 
-    /** @param {string} kind @returns {boolean} */
-    function isCoordinateKind(kind) {
-        return ["point", "region", "category-zone"].includes(kind);
+    // ==================== 顶部位置库与文件夹面板（无闪烁拖拽 + 批量整理） ====================
+    /** @param {Coordinate} item @returns {boolean} */
+    function matchesLibraryFilter(item) {
+        if (activeFolderTab === "ungrouped") {
+            if (item.folderId) return false;
+        } else if (activeFolderTab !== "all") {
+            if (item.folderId !== activeFolderTab) return false;
+        }
+        if (libraryKindFilter !== "all" && item.kind !== libraryKindFilter) return false;
+        if (!libraryQuery) return true;
+        return String(item.name || "").toLowerCase().includes(libraryQuery);
     }
 
-    /** @param {string} kind @returns {void} */
-    function syncKindMenu(kind) {
-        const selected = isCoordinateKind(kind) ? kind : "point";
-        nodes.kind.value = selected;
-        nodes.kindCurrent.textContent = kindLabel(selected);
-        nodes.kindOptions.forEach(option => {
-            const active = option.dataset.coordinateKind === selected;
-            option.setAttribute("aria-selected", String(active));
-            option.tabIndex = active ? 0 : -1;
+    function syncCurrentLocationPill() {
+        const current = selectedCoordinate();
+        if (!current) {
+            if (nodes.currentDot) nodes.currentDot.dataset.type = "point";
+            if (nodes.currentName) nodes.currentName.textContent = "尚未选择位置";
+            if (nodes.currentMeta) nodes.currentMeta.textContent = "";
+            return;
+        }
+        if (nodes.currentDot) nodes.currentDot.dataset.type = dotTypeForKind(current.kind);
+        if (nodes.currentName) nodes.currentName.textContent = current.name || `未命名${kindLabel(current.kind)}`;
+        if (nodes.currentMeta) {
+            const folderPart = current.saved ? folderNameById(current.folderId) : "新建草稿";
+            nodes.currentMeta.textContent = `${folderPart} · ${kindLabel(current.kind)}`;
+        }
+    }
+
+    function syncLibraryDrawerOpen() {
+        if (nodes.drawerBody) nodes.drawerBody.hidden = !libraryDrawerOpen;
+        nodes.drawerToggle?.setAttribute("aria-expanded", String(libraryDrawerOpen));
+        if (nodes.toggleCaret) {
+            nodes.toggleCaret.textContent = libraryDrawerOpen ? "▲ 收起" : "▼ 切换位置";
+        }
+    }
+
+    function clearDragVisuals() {
+        draggedId = "";
+        if (nodes.dragHint) nodes.dragHint.hidden = true;
+        document.querySelectorAll(".coord-folder-tab.is-drop-over").forEach(el => el.classList.remove("is-drop-over"));
+        document.querySelectorAll(".coordinate-item.is-dragging, .coordinate-item.is-sort-target")
+            .forEach(el => el.classList.remove("is-dragging", "is-sort-target"));
+    }
+
+    function renderFolderTabs() {
+        if (!nodes.folderTabs) return;
+        if (activeFolderTab !== "all" && activeFolderTab !== "ungrouped"
+                && !folders.some(f => f.id === activeFolderTab)) {
+            activeFolderTab = "all";
+        }
+        nodes.folderTabs.replaceChildren();
+
+        const makeTab = ({id, label, count, showFolderIcon, acceptDrop, targetFolderId}) => {
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "coord-folder-tab";
+            btn.setAttribute("role", "tab");
+            btn.setAttribute("aria-selected", String(activeFolderTab === id));
+            btn.dataset.folderTab = id;
+            if (showFolderIcon) btn.innerHTML = FOLDER_ICON_SVG;
+            const nameSpan = document.createElement("span");
+            nameSpan.textContent = label;
+            const countSpan = document.createElement("span");
+            countSpan.className = "coord-folder-tab-count";
+            countSpan.textContent = String(count);
+            btn.append(nameSpan, countSpan);
+
+            btn.addEventListener("click", () => {
+                if (activeFolderTab === id) return;
+                activeFolderTab = id;
+                renamingFolderTabId = "";
+                renderLibrary();
+            });
+
+            if (acceptDrop) {
+                btn.addEventListener("dragover", event => {
+                    if (!draggedId || organizeMode || isReadOnly()) return;
+                    event.preventDefault();
+                    if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
+                    if (!btn.classList.contains("is-drop-over")) {
+                        nodes.folderTabs.querySelectorAll(".is-drop-over").forEach(el => {
+                            if (el !== btn) el.classList.remove("is-drop-over");
+                        });
+                        btn.classList.add("is-drop-over");
+                    }
+                });
+                btn.addEventListener("dragleave", event => {
+                    if (btn.contains(event.relatedTarget)) return;
+                    btn.classList.remove("is-drop-over");
+                });
+                btn.addEventListener("drop", event => {
+                    if (!draggedId || organizeMode || isReadOnly()) return;
+                    event.preventDefault();
+                    const moved = coordinates.find(item => item.id === draggedId);
+                    clearDragVisuals();
+                    if (!moved || !moved.saved) return;
+                    if (moved.folderId === targetFolderId) {
+                        setSaveIndicator(`已在「${label}」中`, "", true);
+                        return;
+                    }
+                    const idx = coordinates.indexOf(moved);
+                    if (idx >= 0) {
+                        coordinates.splice(idx, 1);
+                        moved.folderId = targetFolderId;
+                        coordinates.push(moved);
+                    }
+                    void persistPlacement(moved, `已移入「${label}」`);
+                });
+            }
+            return btn;
+        };
+
+        nodes.folderTabs.append(makeTab({
+            id: "all", label: "全部", count: coordinates.length,
+            showFolderIcon: false, acceptDrop: false, targetFolderId: ""
+        }));
+
+        for (const folder of folders) {
+            const cnt = coordinates.filter(item => item.folderId === folder.id).length;
+            nodes.folderTabs.append(makeTab({
+                id: folder.id, label: folder.name, count: cnt,
+                showFolderIcon: true, acceptDrop: true, targetFolderId: folder.id
+            }));
+        }
+
+        const ungroupedCnt = coordinates.filter(item => !item.folderId).length;
+        nodes.folderTabs.append(makeTab({
+            id: "ungrouped", label: "未分组", count: ungroupedCnt,
+            showFolderIcon: false, acceptDrop: true, targetFolderId: ""
+        }));
+    }
+
+    function renderOrganizeBar() {
+        if (!nodes.organizeBar || !nodes.organizeMove || !nodes.organizeFolder) return;
+        const show = organizeMode && !isReadOnly();
+        nodes.organizeBar.hidden = !show;
+        nodes.organizeToggle?.setAttribute("aria-pressed", String(show));
+        if (nodes.organizeToggle) {
+            nodes.organizeToggle.textContent = show ? "完成整理" : "整理";
+            nodes.organizeToggle.classList.toggle("coord-btn-primary", show);
+        }
+        if (!show) return;
+
+        // Prune stale checkedIds
+        const validIds = new Set(coordinates.filter(item => item.saved).map(item => item.id));
+        checkedIds = new Set([...checkedIds].filter(id => validIds.has(id)));
+
+        nodes.organizeMove.replaceChildren();
+        if (checkedIds.size === 0) {
+            const hint = document.createElement("span");
+            hint.className = "coord-organize-muted";
+            hint.textContent = "点选下方位置格，再批量移至目标文件夹";
+            nodes.organizeMove.append(hint);
+        } else {
+            const label = document.createElement("span");
+            label.className = "coord-organize-label";
+            label.textContent = `已选 ${checkedIds.size} 项 · 移至：`;
+            nodes.organizeMove.append(label);
+            for (const folder of folders) {
+                const btn = document.createElement("button");
+                btn.type = "button";
+                btn.className = "coord-btn coord-btn-sm";
+                btn.textContent = folder.name;
+                btn.addEventListener("click", () => void batchMoveChecked(folder.id, folder.name));
+                nodes.organizeMove.append(btn);
+            }
+            const ungroupedBtn = document.createElement("button");
+            ungroupedBtn.type = "button";
+            ungroupedBtn.className = "coord-btn coord-btn-sm";
+            ungroupedBtn.textContent = "未分组";
+            ungroupedBtn.addEventListener("click", () => void batchMoveChecked("", "未分组"));
+            nodes.organizeMove.append(ungroupedBtn);
+
+            const clearBtn = document.createElement("button");
+            clearBtn.type = "button";
+            clearBtn.className = "coord-btn coord-btn-ghost coord-btn-sm";
+            clearBtn.textContent = "取消勾选";
+            clearBtn.addEventListener("click", () => {
+                checkedIds.clear();
+                renderLibrary();
+            });
+            nodes.organizeMove.append(clearBtn);
+        }
+
+        nodes.organizeFolder.replaceChildren();
+        const activeFolder = folders.find(f => f.id === activeFolderTab);
+        if (activeFolder) {
+            if (renamingFolderTabId === activeFolder.id) {
+                const form = document.createElement("form");
+                form.className = "coord-inline-folder-form";
+                const input = document.createElement("input");
+                input.type = "text";
+                input.maxLength = 40;
+                input.value = activeFolder.name;
+                input.setAttribute("aria-label", "重命名当前文件夹");
+                const ok = document.createElement("button");
+                ok.type = "submit";
+                ok.className = "coord-btn coord-btn-primary coord-btn-sm";
+                ok.textContent = "保存";
+                const cancel = document.createElement("button");
+                cancel.type = "button";
+                cancel.className = "coord-btn coord-btn-ghost coord-btn-sm";
+                cancel.textContent = "取消";
+                cancel.addEventListener("click", () => {
+                    renamingFolderTabId = "";
+                    renderOrganizeBar();
+                });
+                form.addEventListener("submit", event => {
+                    event.preventDefault();
+                    void finishRenameFolder(activeFolder, input.value);
+                });
+                form.append(input, ok, cancel);
+                nodes.organizeFolder.append(form);
+                queueMicrotask(() => {
+                    input.focus();
+                    input.select();
+                });
+            } else {
+                const renameBtn = document.createElement("button");
+                renameBtn.type = "button";
+                renameBtn.className = "coord-btn coord-btn-sm";
+                renameBtn.textContent = `重命名「${activeFolder.name}」`;
+                renameBtn.addEventListener("click", () => {
+                    renamingFolderTabId = activeFolder.id;
+                    renderOrganizeBar();
+                });
+                const deleteBtn = document.createElement("button");
+                deleteBtn.type = "button";
+                deleteBtn.className = "coord-btn coord-btn-danger coord-btn-sm";
+                deleteBtn.textContent = "删除此文件夹";
+                deleteBtn.addEventListener("click", () => void deleteFolder(activeFolder));
+                nodes.organizeFolder.append(renameBtn, deleteBtn);
+            }
+        }
+    }
+
+    function renderLibrary() {
+        syncCurrentLocationPill();
+        renderFolderTabs();
+        renderOrganizeBar();
+        nodes.kindFilterButtons.forEach(btn => {
+            btn.setAttribute("aria-pressed", String(btn.dataset.filterKind === libraryKindFilter));
+        });
+
+        if (!nodes.list) return;
+        nodes.list.replaceChildren();
+        if (!directory && !coordinates.length) {
+            if (nodes.footer) nodes.footer.hidden = true;
+            return;
+        }
+
+        const visibleItems = coordinates.filter(matchesLibraryFilter);
+        if (!visibleItems.length) {
+            const empty = document.createElement("div");
+            empty.className = "coord-grid-empty";
+            empty.textContent = (libraryQuery || libraryKindFilter !== "all")
+                ? "当前筛选条件下没有位置，可清空关键词或再点一次类型标签恢复全部。"
+                : activeFolderTab === "all"
+                    ? "还没有位置资源，点击右上角「＋ 添加位置」创建一个。"
+                    : "此分组暂无位置，可直接把其他位置拖到上方文件夹标签中移入。";
+            nodes.list.append(empty);
+            return;
+        }
+
+        const canDrag = !organizeMode && !isReadOnly();
+        for (const item of visibleItems) {
+            const tile = document.createElement("button");
+            tile.type = "button";
+            tile.className = "coordinate-item";
+            tile.dataset.coordinateId = item.id;
+            tile.draggable = Boolean(canDrag && item.saved);
+            tile.setAttribute("role", "option");
+            const isSelected = !organizeMode && item.id === state.selectedId;
+            const isChecked = organizeMode && checkedIds.has(item.id);
+            tile.setAttribute("aria-selected", String(isSelected));
+            if (isChecked) tile.classList.add("is-checked");
+
+            const lead = document.createElement("span");
+            lead.className = "coordinate-item-lead";
+            if (organizeMode) {
+                const check = document.createElement("span");
+                check.className = isChecked ? "coordinate-item-check is-on" : "coordinate-item-check";
+                check.textContent = isChecked ? "✓" : "";
+                lead.append(check);
+            }
+            const dot = document.createElement("span");
+            dot.className = "coord-dot";
+            dot.dataset.type = dotTypeForKind(item.kind);
+            dot.setAttribute("aria-hidden", "true");
+            const nameSpan = document.createElement("span");
+            nameSpan.className = "coordinate-item-name";
+            nameSpan.textContent = item.name || `未命名${kindLabel(item.kind)}`;
+            lead.append(dot, nameSpan);
+            tile.append(lead);
+
+            if (hasAbnormalSlices(item)) {
+                const alertDot = document.createElement("span");
+                alertDot.className = "coordinate-item-alert-dot";
+                alertDot.title = "存在异常切片";
+                tile.append(alertDot);
+            }
+
+            tile.addEventListener("click", () => {
+                if (organizeMode) {
+                    if (!item.saved) {
+                        setSaveIndicator("请先保存新建草稿后再整理分组", "error", true);
+                        return;
+                    }
+                    if (checkedIds.has(item.id)) checkedIds.delete(item.id);
+                    else checkedIds.add(item.id);
+                    renderLibrary();
+                    return;
+                }
+                if (item.id === state.selectedId && !item.summary) return;
+                if (!leaveEditor()) return;
+                state.selectedId = item.id;
+                state.editorKind = item.kind || "point";
+                setStatus("");
+                render();
+            });
+
+            if (canDrag) {
+                tile.addEventListener("dragstart", event => {
+                    if (busy || !item.saved) {
+                        event.preventDefault();
+                        return;
+                    }
+                    closeAllPopovers();
+                    draggedId = item.id;
+                    tile.classList.add("is-dragging");
+                    if (nodes.dragHint) nodes.dragHint.hidden = false;
+                    if (event.dataTransfer) {
+                        event.dataTransfer.effectAllowed = "move";
+                        event.dataTransfer.setData("text/plain", item.id);
+                    }
+                });
+                tile.addEventListener("dragend", clearDragVisuals);
+                tile.addEventListener("dragover", event => {
+                    if (!draggedId || draggedId === item.id || !item.saved) return;
+                    event.preventDefault();
+                    if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
+                    if (!tile.classList.contains("is-sort-target")) {
+                        nodes.list.querySelectorAll(".is-sort-target").forEach(el => {
+                            if (el !== tile) el.classList.remove("is-sort-target");
+                        });
+                        tile.classList.add("is-sort-target");
+                    }
+                });
+                tile.addEventListener("dragleave", event => {
+                    if (tile.contains(event.relatedTarget)) return;
+                    tile.classList.remove("is-sort-target");
+                });
+                tile.addEventListener("drop", event => {
+                    if (!draggedId || draggedId === item.id || !item.saved) return;
+                    event.preventDefault();
+                    const sourceIdx = coordinates.findIndex(v => v.id === draggedId);
+                    const targetIdx = coordinates.findIndex(v => v.id === item.id);
+                    clearDragVisuals();
+                    if (sourceIdx < 0 || targetIdx < 0 || sourceIdx === targetIdx) return;
+                    const [moved] = coordinates.splice(sourceIdx, 1);
+                    const insertIdx = coordinates.findIndex(v => v.id === item.id);
+                    moved.folderId = item.folderId;
+                    coordinates.splice(insertIdx < 0 ? coordinates.length : insertIdx, 0, moved);
+                    void persistPlacement(moved, "已调整位置顺序");
+                });
+            }
+            nodes.list.append(tile);
+        }
+    }
+
+    function renderFolderChipMenu() {
+        if (!nodes.folderMenu) return;
+        const current = selectedCoordinate();
+        const currentFolderId = current?.folderId || "";
+        nodes.folderMenu.replaceChildren();
+
+        const makeChoice = (id, label, showIcon) => {
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "coord-popover-item";
+            btn.setAttribute("role", "menuitem");
+            if (currentFolderId === id) btn.classList.add("is-selected");
+            if (showIcon) btn.innerHTML = FOLDER_ICON_SVG;
+            const span = document.createElement("span");
+            span.textContent = label;
+            btn.append(span);
+            btn.addEventListener("click", () => {
+                setFolderChipOpen(false);
+                if (!current || current.folderId === id) return;
+                if (!current.saved) {
+                    current.folderId = id;
+                    syncFolderChipDisplay(current);
+                    syncCurrentLocationPill();
+                    renderLibrary();
+                    return;
+                }
+                const idx = coordinates.indexOf(current);
+                if (idx >= 0) {
+                    coordinates.splice(idx, 1);
+                    current.folderId = id;
+                    coordinates.push(current);
+                }
+                syncFolderChipDisplay(current);
+                void persistPlacement(current, `已移至「${label}」`);
+            });
+            return btn;
+        };
+
+        for (const folder of folders) {
+            nodes.folderMenu.append(makeChoice(folder.id, folder.name, true));
+        }
+        if (folders.length) {
+            const div = document.createElement("div");
+            div.className = "coord-popover-divider";
+            div.setAttribute("role", "separator");
+            nodes.folderMenu.append(div);
+        }
+        nodes.folderMenu.append(makeChoice("", "未分组", false));
+    }
+
+    function syncFolderChipDisplay(coordinate) {
+        if (!nodes.folderCurrent) return;
+        nodes.folderCurrent.textContent = folderNameById(coordinate?.folderId || "");
+    }
+
+    function updateMetaPill() {
+        if (!nodes.metaPill) return;
+        const kind = state.editorKind || selectedCoordinate()?.kind || "point";
+        if (kind === "region") {
+            const r = readRegionFields(nodes.region);
+            if (r) {
+                const dx = Math.abs(r.second.x - r.first.x) + 1;
+                const dy = Math.abs(r.second.y - r.first.y) + 1;
+                const dz = Math.abs(r.second.z - r.first.z) + 1;
+                nodes.metaPill.textContent = `${dx} × ${dy} × ${dz} 格`;
+                nodes.metaPill.classList.add("mono-num");
+                nodes.metaPill.hidden = false;
+                return;
+            }
+        } else if (kind === "category-zone") {
+            const modeText = scanEditor?.getSetupMode?.() === "scan" ? "扫描生成" : "手动配置";
+            const count = nodes.categoryBindings?.children?.length || 0;
+            nodes.metaPill.textContent = count > 0 ? `${modeText} · ${count} 组/片` : modeText;
+            nodes.metaPill.classList.remove("mono-num");
+            nodes.metaPill.hidden = false;
+            return;
+        }
+        nodes.metaPill.hidden = true;
+    }
+
+    function syncHeaderActionsForKind(coordinate) {
+        const kind = state.editorKind || coordinate?.kind || "point";
+        nodes.form.querySelectorAll("[data-action-for]").forEach(el => {
+            const allowed = String(el.dataset.actionFor || "").split(",").map(s => s.trim());
+            const match = allowed.includes(kind);
+            if (el === nodes.regionReadProjection) {
+                el.hidden = !match || !directory?.litematicaInstalled;
+            } else if (el === nodes.overviewRefreshMarkers) {
+                // coordinate-scan.js manages exact visibility of overviewRefreshMarkers when kind === category-zone
+                if (!match) el.hidden = true;
+            } else {
+                el.hidden = !match;
+            }
+        });
+        syncSaveButtonVisibility(coordinate);
+    }
+
+    function syncSaveButtonVisibility(coordinate) {
+        if (!nodes.saveBtn) return;
+        const current = coordinate || selectedCoordinate();
+        if (!current || isReadOnly()) {
+            nodes.saveBtn.hidden = true;
+            return;
+        }
+        if (!current.saved) {
+            nodes.saveBtn.hidden = false;
+            nodes.saveBtn.textContent = `保存新${kindLabel(current.kind)}`;
+        } else {
+            nodes.saveBtn.hidden = true;
+        }
+    }
+
+    // ==================== 编辑器填充 ====================
+    /** @param {boolean} enabled */
+    function syncRegionStorageToggle(enabled) {
+        const active = Boolean(enabled);
+        if (nodes.regionStorageEnabled) {
+            nodes.regionStorageEnabled.checked = active;
+            nodes.regionStorageEnabled.setAttribute("aria-expanded", String(active));
+        }
+        if (nodes.regionStorageDesc) {
+            nodes.regionStorageDesc.textContent = active
+                ? "已作为储存区启用，可被归档或补给任务直接选用"
+                : "关闭时仅为普通功能区（工作区、临时暂存区、空盒仓库等）";
+        }
+        if (nodes.regionStorageModeField) {
+            nodes.regionStorageModeField.hidden = !active;
+        }
+        if (nodes.regionStorageMode) {
+            nodes.regionStorageMode.disabled = !active;
+        }
+        syncRegionModeButtons();
+    }
+
+    function syncRegionModeButtons() {
+        const val = nodes.regionStorageMode?.value || "NORMAL";
+        nodes.regionModeButtons.forEach(btn => {
+            btn.setAttribute("aria-checked", String(btn.dataset.regionMode === val));
         });
     }
 
-    /** @param {boolean} open @param {boolean} [focus] @returns {void} */
-    function setKindMenuOpen(open, focus = false) {
-        kindMenuOpen = open;
-        if (open) {
-            nodes.kindMenu.hidden = false;
-            const bounds = nodes.kindTrigger.getBoundingClientRect();
-            const height = nodes.kindMenu.scrollHeight;
-            const below = window.innerHeight - bounds.bottom - 12;
-            nodes.kindMenu.dataset.placement = below < height && bounds.top > height + 12
-                ? "above" : "below";
-        }
-        nodes.kindTrigger.setAttribute("aria-expanded", String(open));
-        reveal(nodes.kindMenu, open, true, "menu");
-        if (!focus) return;
-        if (open) {
-            nodes.kindOptions.find(option => option.dataset.coordinateKind === nodes.kind.value)
-                ?.focus();
-        } else {
-            nodes.kindTrigger.focus();
-        }
+    function syncInlineTitleWidth() {
+        const val = nodes.name?.value || nodes.name?.placeholder || "";
+        let units = 0;
+        for (const ch of val) units += /[\u0000-\u00ff]/.test(ch) ? 0.62 : 1.05;
+        if (nodes.name) nodes.name.style.width = `${Math.min(22, Math.max(5.5, units + 1.4)).toFixed(1)}em`;
     }
 
-    /** @param {string} kind @returns {void} */
-    function selectCoordinateKind(kind) {
-        if (!isCoordinateKind(kind)) return;
-        if (busy) return;
-        const coordinate = selectedCoordinate();
-        if (coordinate) {
-            coordinate.name = nodes.name.value;
-            if (state.editorKind === "point") {
-                for (const axis of ["x", "y", "z"]) {
-                    coordinate[axis] = integerValue(nodes[axis].value) ?? coordinate[axis];
-                }
-                coordinate.radius = integerValue(nodes.radius.value);
-            } else if (state.editorKind === "region") {
-                coordinate.region = readRegionFields(nodes.region) || coordinate.region;
-                if (nodes.regionStorageEnabled) {
-                    coordinate.storageEnabled = Boolean(nodes.regionStorageEnabled.checked);
-                }
-                if (nodes.regionStorageMode) {
-                    coordinate.storageMode = nodes.regionStorageMode.value || "NORMAL";
-                }
-            } else if (state.editorKind === "category-zone") {
-                coordinate.overallRegion = readRegionFields(nodes.categoryOverall)
-                    || coordinate.overallRegion;
-                coordinate.bindings = readCategoryBindings() || coordinate.bindings;
-                coordinate.categoryOptions = readCategoryOptions();
-            }
-        }
-        dirty = false;
-        state.editorKind = kind;
-        syncKindMenu(kind);
-        if (coordinate) {
-            if (!coordinate.saved) {
-                coordinate.kind = kind;
-                setStatus(`已创建${kindLabel(kind)}草稿，请保存${kindLabel(kind)}。`, "success");
-                renderLibrary();
-            }
-            populateEditor(coordinate);
-        }
-        setKindMenuOpen(false, true);
-    }
-
-    /** @param {Coordinate} coordinate @returns {void} */
+    /** @param {Coordinate} coordinate */
     function populateEditor(coordinate) {
         projectionRequest = null;
+        cancelAutoSave();
         const kind = state.editorKind || coordinate.kind || "point";
         nodes.form.dataset.editorKind = kind;
-        nodes.kindPicker.hidden = !state.showKindPicker;
-        nodes.title.textContent = coordinate.name?.trim() || `${kindLabel(kind)}编辑`;
-        if (nodes.kindBadge) {
-            nodes.kindBadge.textContent = kindLabel(kind);
-            nodes.kindBadge.dataset.kind = kind;
-        }
+        nodes.kind.value = kind;
+        if (nodes.editorKindDot) nodes.editorKindDot.dataset.type = dotTypeForKind(kind);
+        if (nodes.title) nodes.title.textContent = coordinate.name?.trim() || `${kindLabel(kind)}编辑`;
+        nodes.name.value = coordinate.name || "";
+        syncInlineTitleWidth();
+        syncFolderChipDisplay(coordinate);
+
         if (nodes.stageBadge && kind !== "category-zone") {
             nodes.stageBadge.hidden = true;
             nodes.stageBadge.textContent = "";
@@ -1856,35 +2541,23 @@
         if (nodes.jumpApply && kind !== "category-zone") {
             nodes.jumpApply.hidden = true;
         }
-        if (nodes.nextStep && kind !== "category-zone") {
-            nodes.nextStep.hidden = true;
-        }
-        syncKindMenu(kind);
-        nodes.subtitle.textContent = kind === coordinate.kind
-            ? coordinateSummary(coordinate)
-            : `正在填写新的${kindLabel(kind)}信息`;
-        nodes.name.value = coordinate.name;
-        nodes.pointFields.forEach(field => {
-            field.hidden = kind !== "point";
-            field.querySelector("input").disabled = kind !== "point";
-        });
+
         if (kind === "category-zone") {
             writeRegionFields(nodes.categoryOverall, coordinate.overallRegion || emptyRegion());
             writeCategoryOptions(coordinate.categoryOptions || defaultCategoryOptions());
             renderCategoryBindings(coordinate.bindings || [emptyBinding()]);
         }
-        setFieldGroupEnabled(nodes.pointOptions, kind === "point");
+
+        setFieldGroupEnabled(nodes.pointSection, kind === "point");
         setFieldGroupEnabled(nodes.regionFields, kind === "region");
         setFieldGroupEnabled(nodes.categoryFields, kind === "category-zone");
         if (nodes.categorySetupRow) {
-            setFieldGroupEnabled(nodes.categorySetupRow, kind === "category-zone");
+            nodes.categorySetupRow.hidden = true;
+            nodes.categorySetupRow.querySelectorAll("input, select, button").forEach(control => {
+                control.disabled = kind !== "category-zone";
+            });
         }
-        if (kind === "category-zone") {
-            updateCategoryOptionState();
-            for (const card of nodes.categoryBindings.children) {
-                updateCategoryOptionState(bindingOptions.get(card), false);
-            }
-        }
+
         if (kind === "point") {
             nodes.x.value = String(coordinate.x ?? 0);
             nodes.y.value = String(coordinate.y ?? 64);
@@ -1894,734 +2567,21 @@
             writeRegionFields(nodes.region, coordinate.region || emptyRegion());
             if (nodes.regionStorageMode) {
                 nodes.regionStorageMode.value = coordinate.storageMode || "NORMAL";
-                if (regionStorageModeControl) syncCategorySelect(regionStorageModeControl);
             }
             syncRegionStorageToggle(Boolean(coordinate.storageEnabled));
+        } else {
+            updateCategoryOptionState(globalCategoryContext, false);
+            for (const card of nodes.categoryBindings.children) {
+                updateCategoryOptionState(bindingOptions.get(card), false);
+            }
         }
-        nodes.form.querySelector("button[type=submit]").textContent = `保存${kindLabel(kind)}`;
-        nodes.duplicate.textContent = `复制${kindLabel(kind)}`;
-        nodes.remove.textContent = `删除${kindLabel(kind)}`;
+
+        syncHeaderActionsForKind(coordinate);
+        updateMetaPill();
         scanEditor?.load(coordinate, kind);
+        applyCoordinatePermissions();
     }
 
-    /** @param {Coordinate} coordinate @returns {string} */
-    function coordinateSummary(coordinate) {
-        const format = corner => `${corner.x}, ${corner.y}, ${corner.z}`;
-        if (coordinate.kind === "region" && coordinate.region) {
-            const modeLabel = !coordinate.storageEnabled
-                ? ""
-                : coordinate.storageMode === "BOX_MIXED"
-                    ? "盒装储存 · 杂盒"
-                    : coordinate.storageMode === "BOX_PURE"
-                        ? "盒装储存 · 纯盒"
-                        : "普通散装";
-            const range = `${format(coordinate.region.first)} → ${format(coordinate.region.second)}`;
-            return modeLabel ? `${modeLabel} · ${range}` : range;
-        }
-        if (coordinate.kind === "category-zone" && coordinate.overallRegion
-                && coordinate.bindings?.length) {
-            return `${coordinate.bindings.length} 组绑定 · 总选区 `
-                + `${format(coordinate.overallRegion.first)} → `
-                + `${format(coordinate.overallRegion.second)}`;
-        }
-        return `${coordinate.x ?? 0}, ${coordinate.y ?? 64}, ${coordinate.z ?? 0}`;
-    }
-
-    /** @param {string} kind @returns {Coordinate} */
-    function newCoordinate(kind) {
-        const coordinate = {
-            id: nextId(),
-            name: `新${kindLabel(kind)}`,
-            kind,
-            folderId: ""
-        };
-        if (kind === "point") {
-            return {...coordinate, x: 0, y: 64, z: 0, radius: 3};
-        }
-        if (kind === "region") return {...coordinate, region: emptyRegion(), storageEnabled: false, storageMode: "NORMAL"};
-        return {
-            ...coordinate,
-            setupMode: "scan",
-            overallRegion: emptyRegion(),
-            bindings: [emptyBinding()],
-            categoryOptions: defaultCategoryOptions()
-        };
-    }
-
-    /** @param {Coordinate} source @returns {Coordinate} */
-    function cloneCoordinate(source) {
-        return {...Model.copy(source), id: nextId(), saved: false, name: `${source.name} 副本`};
-    }
-
-    /** @param {Coordinate} coordinate @param {HTMLElement} host @returns {void} */
-    function renderItem(coordinate, host) {
-        const item = document.createElement("button");
-        item.type = "button";
-        item.className = "coordinate-item";
-        item.draggable = Boolean(coordinate.saved);
-        item.dataset.coordinateId = coordinate.id;
-        item.setAttribute("role", "option");
-        item.setAttribute("aria-selected", String(coordinate.id === state.selectedId));
-        item.setAttribute("aria-current", String(coordinate.id === state.selectedId));
-        const iconPath = coordinate.kind === "point"
-            ? "<path d=\"M19 10c0 5-7 11-7 11S5 15 5 10a7 7 0 1 1 14 0Z\"/><circle cx=\"12\" cy=\"10\" r=\"2.3\"/>"
-            : "<path d=\"m3 7 9-4 9 4-9 4-9-4Zm0 5 9 4 9-4M3 17l9 4 9-4\"/>";
-        item.innerHTML = `<svg class="coordinate-item-icon" aria-hidden="true" viewBox="0 0 24 24" `
-            + `fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" `
-            + `stroke-linejoin="round">${iconPath}</svg>`
-            + `<span class="coordinate-item-copy"><strong></strong><span class="coordinate-item-meta"></span></span>`;
-        item.querySelector("strong").textContent = coordinate.name;
-        const meta = item.querySelector(".coordinate-item-meta");
-        meta.textContent = kindLabel(coordinate.kind);
-        meta.dataset.kind = coordinate.kind;
-        item.addEventListener("click", () => {
-            if ((coordinate.id === state.selectedId && !coordinate.summary) || !leaveEditor()) return;
-            state.selectedId = coordinate.id;
-            state.editorKind = coordinate.kind || "point";
-            state.showKindPicker = false;
-            setStatus("");
-            render();
-        });
-        item.addEventListener("dragstart", event => {
-            if (busy || !coordinate.saved) { event.preventDefault(); return; }
-            closeFolderMenu(false);
-            draggedId = coordinate.id;
-            draggedItem = item;
-            item.classList.add("dragging");
-            nodes.list.classList.add("is-dragging");
-            dropPlaceholder = document.createElement("div");
-            dropPlaceholder.className = "coordinate-drop-placeholder";
-            dropPlaceholder.textContent = "放到这里";
-            item.before(dropPlaceholder);
-            if (event.dataTransfer) {
-                event.dataTransfer.effectAllowed = "move";
-                event.dataTransfer.setData("text/plain", coordinate.id);
-            }
-        });
-        item.addEventListener("dragend", clearDragState);
-        item.addEventListener("dragover", event => {
-            if (!draggedId || draggedId === coordinate.id) return;
-            event.preventDefault();
-            if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
-            clearDropTargets();
-            const before = event.clientY < item.getBoundingClientRect().top
-                + item.getBoundingClientRect().height / 2;
-            movePlaceholder(
-                host,
-                before ? item : item.nextElementSibling,
-                "放到这里",
-                `coordinate:${coordinate.id}:${before ? "before" : "after"}`
-            );
-        });
-        item.addEventListener("drop", event => {
-            event.preventDefault();
-            const sourceIndex = coordinates.findIndex(value => value.id === draggedId);
-            const targetIndex = coordinates.findIndex(value => value.id === coordinate.id);
-            if (sourceIndex < 0 || targetIndex < 0 || sourceIndex === targetIndex) return;
-            const before = event.clientY < item.getBoundingClientRect().top
-                + item.getBoundingClientRect().height / 2;
-            const [moved] = coordinates.splice(sourceIndex, 1);
-            let insertIndex = coordinates.findIndex(value => value.id === coordinate.id);
-            if (!before) insertIndex += 1;
-            moved.folderId = coordinate.folderId;
-            coordinates.splice(insertIndex, 0, moved);
-            clearDragState();
-            void persistPlacement(moved);
-        });
-        host.append(item);
-    }
-
-    const folderChevronSvg = `<svg class="coordinate-folder-chevron" aria-hidden="true" width="14" height="14"
-        viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"
-        stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>`;
-    const folderIconSvg = `<svg class="coordinate-folder-icon" aria-hidden="true" width="15" height="15"
-        viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
-        stroke-linecap="round" stroke-linejoin="round">
-        <path d="M4 6.5A2.5 2.5 0 0 1 6.5 4h3.6a2 2 0 0 1 1.56.75l1.08 1.35A2 2 0 0 0 14.3 6.85h3.2A2.5 2.5 0 0 1 20 9.35v8.15A2.5 2.5 0 0 1 17.5 20h-11A2.5 2.5 0 0 1 4 17.5Z"/>
-    </svg>`;
-    const folderMoreSvg = `<svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24"
-        fill="currentColor"><circle cx="5" cy="12" r="1.75"/><circle cx="12" cy="12" r="1.75"/><circle cx="19" cy="12" r="1.75"/></svg>`;
-
-    const folderMenu = document.createElement("div");
-    folderMenu.id = "folder-context-menu";
-    folderMenu.className = "coordinate-folder-menu";
-    folderMenu.setAttribute("role", "menu");
-    folderMenu.setAttribute("aria-label", "文件夹操作");
-    folderMenu.hidden = true;
-    folderMenu.innerHTML = `<button type="button" class="coordinate-folder-menu-item" role="menuitem"
-            data-folder-action="rename">
-            <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none"
-                stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"/>
-            </svg>
-            <span>重命名</span>
-        </button>
-        <div class="coordinate-folder-menu-divider" role="separator"></div>
-        <button type="button" class="coordinate-folder-menu-item danger" role="menuitem"
-            data-folder-action="delete">
-            <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none"
-                stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M3 6h18"/><path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2"/>
-                <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/>
-                <path d="M10 11v6"/><path d="M14 11v6"/>
-            </svg>
-            <span>删除文件夹</span>
-        </button>`;
-    workspace.append(folderMenu);
-    reveal(folderMenu, false, false, "menu");
-
-    /** @returns {HTMLButtonElement[]} */
-    function folderMenuItems() {
-        return Array.from(folderMenu.querySelectorAll('[role="menuitem"]'));
-    }
-
-    /** @param {boolean} [restoreFocus] @returns {void} */
-    function closeFolderMenu(restoreFocus = false) {
-        if (!folderMenuState) return;
-        const {row, moreButton, returnTarget} = folderMenuState;
-        folderMenuState = null;
-        if (row?.isConnected) delete row.dataset.menuOpen;
-        if (moreButton?.isConnected) moreButton.setAttribute("aria-expanded", "false");
-        reveal(folderMenu, false, true, "menu");
-        if (restoreFocus && returnTarget?.isConnected) returnTarget.focus();
-    }
-
-    /** @param {object} folder @param {HTMLElement} row @param {HTMLButtonElement} moreButton
-     * @param {{type: "button", element: HTMLElement} | {type: "cursor", x: number, y: number}} anchor
-     * @param {boolean} [focusFirst] @returns {void} */
-    function openFolderMenu(folder, row, moreButton, anchor, focusFirst = false) {
-        if (busy) return;
-        if (kindMenuOpen) setKindMenuOpen(false);
-        if (categoryMenuOpen) setCategoryMenuOpen(categoryMenuOpen, false);
-        if (folderMenuState) {
-            const sameButton = anchor.type === "button"
-                && folderMenuState.folderId === folder.id
-                && folderMenuState.origin === "button";
-            closeFolderMenu(false);
-            if (sameButton) {
-                if (focusFirst && moreButton.isConnected) moreButton.focus();
-                return;
-            }
-        }
-        row.dataset.menuOpen = "true";
-        moreButton.setAttribute("aria-expanded", "true");
-        folderMenu.dataset.origin = anchor.type;
-        folderMenu.hidden = false;
-        const menuWidth = folderMenu.offsetWidth || 156;
-        const menuHeight = folderMenu.offsetHeight || 92;
-        const margin = 12;
-        let left = margin;
-        let top = margin;
-        let placement = "below";
-        if (anchor.type === "button") {
-            const rect = anchor.element.getBoundingClientRect();
-            const spaceBelow = window.innerHeight - rect.bottom - margin;
-            const spaceAbove = rect.top - margin;
-            const upwards = spaceBelow < menuHeight + 6 && spaceAbove > spaceBelow;
-            placement = upwards ? "above" : "below";
-            top = upwards ? rect.top - menuHeight - 6 : rect.bottom + 6;
-            left = rect.right - menuWidth;
-        } else {
-            const spaceBelow = window.innerHeight - anchor.y - margin;
-            const spaceAbove = anchor.y - margin;
-            const upwards = spaceBelow < menuHeight + 4 && spaceAbove > spaceBelow;
-            placement = upwards ? "above" : "below";
-            top = upwards ? anchor.y - menuHeight - 4 : anchor.y + 4;
-            left = anchor.x;
-        }
-        left = Math.max(margin, Math.min(left, window.innerWidth - menuWidth - margin));
-        top = Math.max(margin, Math.min(top, window.innerHeight - menuHeight - margin));
-        const hostRect = workspace.getBoundingClientRect();
-        folderMenu.dataset.placement = placement;
-        folderMenu.style.left = `${Math.round(left - hostRect.left)}px`;
-        folderMenu.style.top = `${Math.round(top - hostRect.top)}px`;
-        folderMenuState = {
-            folderId: folder.id,
-            row,
-            moreButton,
-            origin: anchor.type,
-            returnTarget: anchor.type === "button"
-                ? moreButton : row.querySelector(".coordinate-folder-header") || moreButton
-        };
-        reveal(folderMenu, true, true, "menu");
-        if (focusFirst) folderMenuItems()[0]?.focus();
-    }
-
-    /** @param {string} folderId @returns {void} */
-    function startRenameFolder(folderId) {
-        if (busy) return;
-        closeFolderMenu(false);
-        renamingFolderId = folderId;
-        renderLibrary();
-        const input = nodes.list.querySelector(
-            `.coordinate-folder[data-folder-id="${CSS.escape(folderId)}"] .coordinate-folder-rename-input`
-        );
-        if (!input) return;
-        input.focus();
-        input.select();
-    }
-
-    /** @param {object} folder @param {string} rawName @param {boolean} explicit
-     * @param {boolean} [restoreFocus] @returns {Promise<void>} */
-    async function finishRenameFolder(folder, rawName, explicit, restoreFocus = false) {
-        const nextName = rawName.trim();
-        renamingFolderId = "";
-        if (!nextName) {
-            if (explicit) setStatus("文件夹名称不能为空。", "error");
-            renderLibrary();
-        } else if (nextName === folder.name) {
-            renderLibrary();
-        } else {
-            const saved = await writeAction(async () => {
-                await send(`/v1/coordinate-folders/${encodeURIComponent(folder.id)}`, "PUT",
-                    {name: nextName}, true);
-                await loadDirectory(false);
-            }, `已将文件夹重命名为“${nextName}”。`);
-            if (!saved) renderLibrary();
-        }
-        if (restoreFocus) {
-            nodes.list.querySelector(
-                `.coordinate-folder[data-folder-id="${CSS.escape(folder.id)}"] .coordinate-folder-header`
-            )?.focus();
-        }
-    }
-
-    /** @param {object} folder @param {boolean} [restoreFocus] @returns {Promise<void>} */
-    async function deleteFolder(folder, restoreFocus = false) {
-        if (busy) return;
-        closeFolderMenu(false);
-        const index = folders.findIndex(value => value.id === folder.id);
-        if (index < 0) return;
-        const movedCount = coordinates.filter(value => value.folderId === folder.id).length;
-        const removed = await writeAction(async () => {
-            await send(`/v1/coordinate-folders/${encodeURIComponent(folder.id)}`, "DELETE", {}, true);
-            for (const coordinate of coordinates) {
-                if (!coordinate.saved && coordinate.folderId === folder.id) coordinate.folderId = "";
-            }
-            if (renamingFolderId === folder.id) renamingFolderId = "";
-            await loadDirectory(false);
-        }, movedCount > 0
-            ? `已删除文件夹“${folder.name}”，其中 ${movedCount} 个位置已移回根目录。`
-            : `已删除文件夹“${folder.name}”。`);
-        if (removed && restoreFocus) {
-            const nextFolder = folders[index] || folders[index - 1];
-            const nextHeader = nextFolder
-                ? nodes.list.querySelector(
-                    `.coordinate-folder[data-folder-id="${CSS.escape(nextFolder.id)}"] .coordinate-folder-header`
-                )
-                : null;
-            (nextHeader || nodes.addFolder).focus();
-        }
-    }
-
-    folderMenu.addEventListener("click", event => {
-        const button = event.target.closest("[data-folder-action]");
-        if (!button || !folderMenuState) return;
-        const folder = folders.find(value => value.id === folderMenuState.folderId);
-        if (!folder) {
-            closeFolderMenu(false);
-            return;
-        }
-        if (button.dataset.folderAction === "rename") {
-            startRenameFolder(folder.id);
-        } else if (button.dataset.folderAction === "delete") {
-            void deleteFolder(folder, event.detail === 0);
-        }
-    });
-
-    folderMenu.addEventListener("keydown", event => {
-        if (!folderMenuState) return;
-        if (event.key === "Escape" || event.key === "Tab") {
-            if (event.key === "Escape") event.preventDefault();
-            closeFolderMenu(event.key === "Escape");
-            return;
-        }
-        const items = folderMenuItems();
-        if (!items.length) return;
-        if (event.key === "Enter" || event.key === " ") {
-            const active = items.find(item => item === document.activeElement);
-            if (active) {
-                event.preventDefault();
-                active.click();
-            }
-            return;
-        }
-        if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
-        event.preventDefault();
-        let index = items.indexOf(document.activeElement);
-        if (event.key === "Home") index = 0;
-        else if (event.key === "End") index = items.length - 1;
-        else if (event.key === "ArrowDown") index = (index + 1) % items.length;
-        else if (event.key === "ArrowUp") index = (index - 1 + items.length) % items.length;
-        items[index]?.focus();
-    });
-
-    /** @param {Coordinate} coordinate @returns {boolean} */
-    function matchesLibraryFilter(coordinate) {
-        if (libraryKindFilter !== "all" && coordinate.kind !== libraryKindFilter) return false;
-        if (!libraryQuery) return true;
-        return String(coordinate.name || "").toLowerCase().includes(libraryQuery);
-    }
-
-    /** @returns {boolean} */
-    function isLibraryFiltered() {
-        return Boolean(libraryQuery) || libraryKindFilter !== "all";
-    }
-
-    /** @param {object} folder @returns {void} */
-    function renderFolder(folder) {
-        const filtered = isLibraryFiltered();
-        const allItems = coordinates.filter(value => value.folderId === folder.id);
-        const items = filtered ? allItems.filter(matchesLibraryFilter) : allItems;
-        if (filtered && !items.length) return;
-        const isRenaming = renamingFolderId === folder.id;
-        const collapsed = filtered ? false : Boolean(folder.collapsed);
-        const section = document.createElement("section");
-        section.className = "coordinate-folder";
-        section.dataset.folderId = folder.id;
-        section.dataset.collapsed = String(collapsed);
-        section.dataset.hasActive = String(items.some(value => value.id === state.selectedId));
-
-        const row = document.createElement("div");
-        row.className = "coordinate-folder-row";
-        if (isRenaming) row.dataset.renaming = "true";
-
-        const trailing = document.createElement("div");
-        trailing.className = "coordinate-folder-trailing";
-        const count = document.createElement("span");
-        count.className = "coordinate-folder-count";
-        count.textContent = `${items.length}`;
-        const more = document.createElement("button");
-        more.type = "button";
-        more.className = "coordinate-folder-more";
-        more.setAttribute("aria-label", `文件夹“${folder.name}”更多操作`);
-        more.setAttribute("aria-haspopup", "menu");
-        more.setAttribute("aria-expanded", "false");
-        more.title = "更多操作";
-        more.innerHTML = folderMoreSvg;
-        more.addEventListener("click", event => {
-            event.stopPropagation();
-            openFolderMenu(folder, row, more, {type: "button", element: more}, event.detail === 0);
-        });
-        more.addEventListener("keydown", event => {
-            if (!["ArrowDown", "ArrowUp"].includes(event.key)) return;
-            event.preventDefault();
-            openFolderMenu(folder, row, more, {type: "button", element: more}, true);
-        });
-        trailing.append(count, more);
-
-        if (isRenaming) {
-            const renameWrap = document.createElement("div");
-            renameWrap.className = "coordinate-folder-rename";
-            renameWrap.innerHTML = `${folderChevronSvg}${folderIconSvg}`;
-            const input = document.createElement("input");
-            input.type = "text";
-            input.className = "coordinate-folder-rename-input";
-            input.maxLength = 40;
-            input.value = folder.name;
-            input.setAttribute("aria-label", "重命名文件夹");
-            let settled = false;
-            input.addEventListener("keydown", event => {
-                if (event.key === "Enter") {
-                    event.preventDefault();
-                    settled = true;
-                    void finishRenameFolder(folder, input.value, true, true);
-                } else if (event.key === "Escape") {
-                    event.preventDefault();
-                    settled = true;
-                    renamingFolderId = "";
-                    renderLibrary();
-                    nodes.list.querySelector(
-                        `.coordinate-folder[data-folder-id="${CSS.escape(folder.id)}"] .coordinate-folder-header`
-                    )?.focus();
-                }
-            });
-            input.addEventListener("blur", () => {
-                if (settled) return;
-                settled = true;
-                void finishRenameFolder(folder, input.value, false, false);
-            });
-            renameWrap.append(input);
-            row.append(renameWrap, trailing);
-        } else {
-            const header = document.createElement("button");
-            header.type = "button";
-            header.className = "coordinate-folder-header";
-            header.setAttribute("aria-expanded", String(!folder.collapsed));
-            header.innerHTML = `${folderChevronSvg}${folderIconSvg}`;
-            const title = document.createElement("strong");
-            title.textContent = folder.name;
-            header.append(title);
-            header.addEventListener("click", () => {
-                closeFolderMenu(false);
-                folder.collapsed = !folder.collapsed;
-                section.dataset.collapsed = String(folder.collapsed);
-                header.setAttribute("aria-expanded", String(!folder.collapsed));
-                children.dataset.collapsed = String(folder.collapsed);
-                body.inert = folder.collapsed;
-            });
-            row.append(header, trailing);
-        }
-
-        row.addEventListener("contextmenu", event => {
-            if (event.target.closest(".coordinate-folder-rename-input")) return;
-            event.preventDefault();
-            openFolderMenu(
-                folder,
-                row,
-                more,
-                {type: "cursor", x: event.clientX, y: event.clientY},
-                false
-            );
-        });
-        row.addEventListener("dragover", event => {
-            if (!draggedId) return;
-            event.preventDefault();
-            if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
-            clearDropTargets();
-            row.classList.add("folder-drop-target");
-            if (!folder.collapsed) {
-                movePlaceholder(children, null, "放到这里", `folder:${folder.id}`);
-            } else {
-                dropPlaceholder?.remove();
-                placeholderLocation = "";
-            }
-        });
-        row.addEventListener("drop", event => {
-            if (!draggedId) return;
-            event.preventDefault();
-            const index = coordinates.findIndex(value => value.id === draggedId);
-            if (index < 0) return;
-            const [moved] = coordinates.splice(index, 1);
-            moved.folderId = folder.id;
-            coordinates.push(moved);
-            folder.collapsed = false;
-            clearDragState();
-            void persistPlacement(moved);
-        });
-
-        const body = document.createElement("div");
-        body.className = "coordinate-folder-body";
-        body.inert = folder.collapsed;
-        const clip = document.createElement("div");
-        clip.className = "coordinate-folder-body-clip";
-        const children = document.createElement("div");
-        children.className = "coordinate-folder-children";
-        children.dataset.collapsed = String(folder.collapsed);
-        section.addEventListener("dragover", event => {
-            if (!draggedId || event.target.closest(".coordinate-folder-row")
-                    || event.target.closest(".coordinate-item")) return;
-            event.preventDefault();
-            if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
-            clearDropTargets();
-            row.classList.add("folder-drop-target");
-            const target = coordinateDropTarget(children, event.clientY);
-            const location = target
-                ? `folder:${folder.id}:before:${target.dataset.coordinateId}`
-                : `folder:${folder.id}:end`;
-            movePlaceholder(children, target, "放到这里", location);
-        });
-        section.addEventListener("drop", event => {
-            if (!draggedId || event.target.closest(".coordinate-folder-row")
-                    || event.target.closest(".coordinate-item")) return;
-            event.preventDefault();
-            const target = coordinateDropTarget(children, event.clientY);
-            const beforeId = target?.dataset.coordinateId || "";
-            const moved = coordinates.find(value => value.id === draggedId);
-            if (!placeDraggedCoordinate(folder.id, beforeId)) return;
-            folder.collapsed = false;
-            clearDragState();
-            void persistPlacement(moved);
-        });
-        items.forEach(coordinate => renderItem(coordinate, children));
-        if (!items.length) {
-            const empty = document.createElement("div");
-            empty.className = "coordinate-folder-empty";
-            empty.textContent = "空文件夹，可拖入位置";
-            children.append(empty);
-        }
-        clip.append(children);
-        body.append(clip);
-        section.append(row, body);
-        nodes.list.append(section);
-    }
-
-    /** @returns {Coordinate | undefined} */
-    function selectedCoordinate() {
-        return coordinates.find(coordinate => coordinate.id === state.selectedId);
-    }
-
-    /** @param {HTMLElement} root @returns {void} */
-    function moveCoordinateToRoot(root) {
-        const index = coordinates.findIndex(value => value.id === draggedId);
-        if (index < 0) return;
-        const [moved] = coordinates.splice(index, 1);
-        moved.folderId = "";
-        let beforeId = "";
-        let next = dropPlaceholder?.nextElementSibling;
-        while (next) {
-            if (next.classList.contains("coordinate-item")
-                    && next.dataset.coordinateId !== moved.id) {
-                beforeId = next.dataset.coordinateId;
-                break;
-            }
-            next = next.nextElementSibling;
-        }
-        const insertIndex = beforeId
-            ? coordinates.findIndex(value => value.id === beforeId)
-            : coordinates.length;
-        coordinates.splice(insertIndex < 0 ? coordinates.length : insertIndex, 0, moved);
-        clearDragState();
-        void persistPlacement(moved);
-    }
-
-    /** @param {string} message @param {string} [tone] @param {boolean} [scanBlocked]
-     * @returns {void} */
-    function setStatus(message, tone = "", scanBlocked = false) {
-        nodes.status.textContent = message;
-        if (tone) nodes.status.dataset.tone = tone;
-        else delete nodes.status.dataset.tone;
-        if (scanBlocked) nodes.status.dataset.scanBlocked = "true";
-        else delete nodes.status.dataset.scanBlocked;
-    }
-
-    /** @returns {void} */
-    function clearDragState() {
-        draggedItem?.classList.remove("dragging");
-        dropPlaceholder?.remove();
-        draggedItem = null;
-        dropPlaceholder = null;
-        draggedId = "";
-        placeholderLocation = "";
-        nodes.list.classList.remove("is-dragging");
-        clearDropTargets();
-    }
-
-    /** @param {HTMLElement} root @returns {void} */
-    function bindRootDrop(root) {
-        root.addEventListener("dragover", event => {
-            if (!draggedId || event.target.closest(".coordinate-item")
-                    || event.target.closest(".coordinate-folder")) return;
-            event.preventDefault();
-            if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
-            clearDropTargets();
-            root.classList.add("root-drop-target");
-            const target = Array.from(root.querySelectorAll(":scope > .coordinate-item"))
-                .find(item => event.clientY < item.getBoundingClientRect().top
-                    + item.getBoundingClientRect().height / 2);
-            const location = target
-                ? `root-before:${target.dataset.coordinateId}` : "root-end";
-            movePlaceholder(root, target, "放到这里", location);
-        });
-        root.addEventListener("drop", event => {
-            if (!draggedId || event.target.closest(".coordinate-item")
-                    || event.target.closest(".coordinate-folder")) return;
-            event.preventDefault();
-            moveCoordinateToRoot(root);
-        });
-    }
-
-    /** @returns {void} */
-    function renderLibrary() {
-        closeFolderMenu(false);
-        nodes.list.replaceChildren();
-        if (!directory && !coordinates.length && !folders.length) {
-            nodes.footer.textContent = "";
-            return;
-        }
-        const filtered = isLibraryFiltered();
-        folders.forEach(renderFolder);
-        const root = document.createElement("div");
-        root.className = "coordinate-root-list";
-        bindRootDrop(root);
-        const rootItems = coordinates.filter(coordinate => !coordinate.folderId
-            && (!filtered || matchesLibraryFilter(coordinate)));
-        rootItems.forEach(coordinate => renderItem(coordinate, root));
-        if (!filtered && !root.children.length) {
-            const empty = document.createElement("div");
-            empty.className = "coordinate-root-empty";
-            empty.textContent = "根目录暂无坐标";
-            root.append(empty);
-        }
-        if (root.children.length || !filtered) nodes.list.append(root);
-        const matched = filtered ? coordinates.filter(matchesLibraryFilter).length : coordinates.length;
-        if (filtered && matched === 0) {
-            const empty = document.createElement("div");
-            empty.className = "coordinate-filter-empty";
-            const copy = document.createElement("p");
-            copy.textContent = "没有符合筛选条件的位置";
-            const reset = document.createElement("button");
-            reset.type = "button";
-            reset.className = "ghost";
-            reset.textContent = "清除筛选";
-            reset.addEventListener("click", () => {
-                libraryQuery = "";
-                libraryKindFilter = "all";
-                if (nodes.search) nodes.search.value = "";
-                nodes.kindFilterButtons.forEach(btn => {
-                    btn.setAttribute("aria-pressed", String(btn.dataset.filterKind === "all"));
-                });
-                renderLibrary();
-            });
-            empty.append(copy, reset);
-            nodes.list.append(empty);
-        }
-        nodes.footer.textContent = filtered
-            ? `显示 ${matched} / ${coordinates.length} 个资源 · ${folders.length} 个文件夹`
-            : `${coordinates.length} 个资源 · ${folders.length} 个文件夹`;
-    }
-
-    let libraryAutoCollapsed = false;
-
-    /** @param {boolean} collapsed @param {{auto?: boolean}} [options] @returns {void} */
-    function setLibraryCollapsed(collapsed, {auto = false} = {}) {
-        if (!shell) return;
-        shell.dataset.libraryCollapsed = String(Boolean(collapsed));
-        if (nodes.wideToggle) {
-            nodes.wideToggle.setAttribute("aria-pressed", String(Boolean(collapsed)));
-            const label = nodes.wideToggle.querySelector("span");
-            if (label) label.textContent = collapsed ? "展开位置库" : "宽屏编辑";
-            else nodes.wideToggle.textContent = collapsed ? "展开位置库" : "宽屏编辑";
-        }
-        if (!auto) {
-            libraryAutoCollapsed = false;
-            try {
-                window.sessionStorage?.setItem("stowling:coordinates-library-collapsed", collapsed ? "1" : "0");
-            } catch (_) {}
-        }
-    }
-
-    try {
-        if (window.sessionStorage?.getItem("stowling:coordinates-library-collapsed") === "1") {
-            setLibraryCollapsed(true);
-        }
-    } catch (_) {}
-    nodes.collapseLibrary?.addEventListener("click", () => setLibraryCollapsed(true));
-    nodes.wideToggle?.addEventListener("click", () => {
-        setLibraryCollapsed(shell?.dataset.libraryCollapsed !== "true");
-    });
-    nodes.search?.addEventListener("input", () => {
-        libraryQuery = nodes.search.value.trim().toLowerCase();
-        renderLibrary();
-    });
-    nodes.kindFilterButtons.forEach(btn => {
-        btn.addEventListener("click", () => {
-            libraryKindFilter = btn.dataset.filterKind || "all";
-            nodes.kindFilterButtons.forEach(other => {
-                other.setAttribute("aria-pressed", String(other === btn));
-            });
-            renderLibrary();
-        });
-    });
-    nodes.name.addEventListener("input", () => {
-        if (nodes.title) {
-            const kind = state.editorKind || selectedCoordinate()?.kind || "point";
-            nodes.title.textContent = nodes.name.value.trim() || `${kindLabel(kind)}编辑`;
-        }
-        scanEditor?.syncTitle?.();
-    });
-
-    /** @returns {void} */
     function render() {
         renderLibrary();
         const coordinate = selectedCoordinate();
@@ -2634,135 +2594,207 @@
         }
         if (coordinate.summary) {
             nodes.content.hidden = true;
-            if (!busy) void writeAction(() => loadSelectedZone(coordinate), "分类区已读取。");
+            if (!busy) void writeAction(() => loadSelectedZone(coordinate), "分类区已读取");
             return;
         }
         if (!dirty) populateEditor(coordinate);
     }
 
-    /** @returns {string} */
-    function nextId() {
-        return `coordinate-${Date.now()}-${Math.random().toString(16).slice(2)}`;
-    }
-
-    /** @returns {void} */
-    function addCoordinate() {
-        if (!leaveEditor()) return;
-        const kind = nodes.kind.value;
-        state.editorKind = kind;
-        state.showKindPicker = true;
-        const coordinate = newCoordinate(kind);
-        dirty = false;
-        coordinates.unshift(coordinate);
-        state.selectedId = coordinate.id;
-        setStatus(`已创建${kindLabel(coordinate.kind)}草稿，请保存${kindLabel(coordinate.kind)}。`,
-            "success");
-        render();
-        nodes.name.focus();
-        nodes.name.select();
-    }
-
-    /** @returns {void} */
-    function showFolderForm() {
-        if (busy) return;
-        nodes.folderForm.hidden = false;
-        nodes.folderName.value = "";
-        nodes.folderName.focus();
-    }
-
-    /** @returns {void} */
-    function hideFolderForm() {
-        nodes.folderForm.hidden = true;
-        nodes.folderName.value = "";
-    }
-
-    /** @returns {Promise<void>} */
-    async function createFolder() {
-        const name = nodes.folderName.value.trim();
-        if (!name) return;
-        await writeAction(async () => {
-            await send("/v1/coordinate-folders", "POST", {name}, true);
-            await loadDirectory(false);
-            hideFolderForm();
-        }, "文件夹已保存。");
-    }
-
-    /** @param {string} value @returns {number | null} */
-    function integerValue(value) {
-        if (!String(value).trim()) return null;
-        const parsed = Number(value);
-        return Number.isInteger(parsed) && parsed >= -2147483648 && parsed <= 2147483647
-            ? parsed : null;
-    }
-
-    /** @returns {Promise<void>} */
-    async function saveCoordinate() {
+    // ==================== 构造保存数据 & 自动保存引擎 ====================
+    /** @param {boolean} silent @returns {Coordinate|null} */
+    function buildCoordinateFromForm(silent = false) {
         const source = selectedCoordinate();
-        if (!source || busy) return;
-        const coordinate = {...source, name: nodes.name.value.trim()};
-        coordinate.kind = state.editorKind || source.kind;
+        if (!source) return null;
+        const name = nodes.name.value.trim();
+        if (!name) {
+            if (!silent) setStatus("请填写名称。", "error");
+            return null;
+        }
+        const coordinate = {...source, name, kind: state.editorKind || source.kind};
         if (coordinate.kind === "point") {
             const values = [nodes.x.value, nodes.y.value, nodes.z.value].map(integerValue);
             if (values.some(value => value === null)) {
-                setStatus("请填写有效的整数坐标。", "error");
-                return;
+                if (!silent) setStatus("请填写有效的整数坐标。", "error");
+                return null;
             }
             [coordinate.x, coordinate.y, coordinate.z] = values;
             coordinate.radius = nodes.radius.value.trim() ? integerValue(nodes.radius.value) : null;
-            if (coordinate.radius !== null && (coordinate.radius < 0 || coordinate.radius > 128)) {
-                setStatus("半径必须在 0 到 128 之间。", "error");
-                return;
+            if (nodes.radius.value.trim() && (coordinate.radius === null
+                    || coordinate.radius < 0 || coordinate.radius > 128)) {
+                if (!silent) setStatus("到达半径必须在 0 到 128 之间。", "error");
+                return null;
             }
-        } else if (coordinate.kind === "region") {
+            return coordinate;
+        }
+        if (coordinate.kind === "region") {
             coordinate.region = readRegionFields(nodes.region);
-            if (!coordinate.region) return;
+            if (!coordinate.region) {
+                if (!silent) setStatus("请填写完整的区域角点整数坐标。", "error");
+                return null;
+            }
             coordinate.storageEnabled = Boolean(nodes.regionStorageEnabled?.checked);
             coordinate.storageMode = nodes.regionStorageMode?.value || "NORMAL";
-        } else {
-            if (scanEditor && !scanEditor.canSave()) {
-                setStatus("请先确认当前总选区的母版并应用核对结果。", "error");
-                return;
+            return coordinate;
+        }
+        // category-zone
+        if (scanEditor && !scanEditor.canSave()) {
+            if (!silent) setStatus("请先在「单片与选区」确认当前单片并应用。", "error");
+            return null;
+        }
+        const contexts = [globalCategoryContext, ...Array.from(
+            nodes.categoryBindings.children, card => bindingOptions.get(card)
+        )];
+        if (!contexts.every(ctx => validateCategoryOptions(ctx, silent))) return null;
+        if (standingEditor && !standingEditor.valid()) {
+            if (!silent) setStatus("请为每个站位选择有效的识别区与储存区。", "error");
+            return null;
+        }
+        coordinate.overallRegion = readRegionFields(nodes.categoryOverall);
+        coordinate.bindings = readCategoryBindings(silent);
+        coordinate.categoryOptions = readCategoryOptions();
+        if (!coordinate.overallRegion || !coordinate.bindings) {
+            if (!silent) setStatus("请填写总选区、识别区和储存区的整数坐标。", "error");
+            return null;
+        }
+        try {
+            Object.assign(coordinate, scanEditor.snapshot());
+        } catch (error) {
+            if (!silent) setStatus(error.message, "error");
+            return null;
+        }
+        const realSupportAssignments = supportController?.getSaveAssignments?.();
+        if (Array.isArray(realSupportAssignments)) {
+            coordinate.supportBlockAssignments = realSupportAssignments;
+        }
+        return coordinate;
+    }
+
+    function cancelAutoSave() {
+        if (autoSaveTimer) {
+            clearTimeout(autoSaveTimer);
+            autoSaveTimer = null;
+        }
+        autoSaveQueued = false;
+    }
+
+    /** @param {number} [delayMs] */
+    function scheduleAutoSave(delayMs = 550) {
+        const current = selectedCoordinate();
+        if (!current || !current.saved || isReadOnly() || !S.isConnected()) return;
+        if (autoSaveTimer) {
+            clearTimeout(autoSaveTimer);
+            autoSaveTimer = null;
+        }
+        if (delayMs <= 0) {
+            void runAutoSave();
+            return;
+        }
+        setSaveIndicator("等待保存…");
+        autoSaveTimer = setTimeout(() => {
+            autoSaveTimer = null;
+            void runAutoSave();
+        }, delayMs);
+    }
+
+    /** Background debounced auto-save for already-saved resources (never steals focus!) */
+    async function runAutoSave() {
+        const source = selectedCoordinate();
+        if (!source || !source.saved || isReadOnly() || !S.isConnected()) return;
+        if (busy || autoSaveInFlight) {
+            autoSaveQueued = true;
+            return;
+        }
+        const candidate = buildCoordinateFromForm(true);
+        if (!candidate) {
+            if (source.kind === "category-zone" && scanEditor && !scanEditor.canSave()) {
+                setSaveIndicator("需先确认单片并应用");
             }
-            const contexts = [globalCategoryContext, ...Array.from(
-                nodes.categoryBindings.children, card => bindingOptions.get(card)
-            )];
-            if (!contexts.every(validateCategoryOptions)) return;
-            if (standingEditor && !standingEditor.valid()) {
-                setStatus("请为每个站位选择有效的识别区与储存区。", "error");
-                return;
+            return;
+        }
+        let body;
+        try {
+            body = Model.payload(candidate);
+        } catch (error) {
+            setSaveIndicator(error.message || "待补全有效输入", "error");
+            return;
+        }
+        const savingId = source.id;
+        autoSaveInFlight = true;
+        autoSaveQueued = false;
+        setSaveIndicator("正在自动保存…");
+        try {
+            const path = Model.route(candidate) + "/" + savingId;
+            const response = await send(path, "PUT", body, true);
+            const live = coordinates.find(item => item.id === savingId);
+            if (live) {
+                Object.assign(live, candidate, {saved: true});
+                if (directory) {
+                    if (candidate.kind === "point" && Array.isArray(response.coordinates)) {
+                        directory = {...directory, revision: response.revision, coordinates: response.coordinates};
+                    } else if (candidate.kind === "region" && Array.isArray(response.regions)) {
+                        directory = {...directory, revision: response.revision, regions: response.regions};
+                    } else if (candidate.kind === "category-zone" && Array.isArray(response.categoryZones)) {
+                        directory = {...directory, revision: response.revision, categoryZones: response.categoryZones};
+                        const updated = Model.resources({
+                            categoryZones: response.categoryZones.filter(z => z.id === savingId && !z.summary),
+                            catalog: directory.catalog
+                        })[0];
+                        if (updated) Object.assign(live, updated);
+                    }
+                }
             }
-            coordinate.overallRegion = readRegionFields(nodes.categoryOverall);
-            coordinate.bindings = readCategoryBindings();
-            coordinate.categoryOptions = readCategoryOptions();
-            if (!coordinate.overallRegion || !coordinate.bindings) {
-                setStatus("请填写总选区、识别区和储存区的整数坐标。", "error");
-                return;
+            if (!autoSaveQueued && state.selectedId === savingId) {
+                dirty = false;
+                syncCurrentLocationPill();
+                const tileName = nodes.list?.querySelector(
+                    `.coordinate-item[data-coordinate-id="${CSS.escape(savingId)}"] .coordinate-item-name`
+                );
+                if (tileName && live) tileName.textContent = live.name;
+                setSaveIndicator("已自动保存", "", true);
             }
-            try { Object.assign(coordinate, scanEditor.snapshot()); }
-            catch (error) { setStatus(error.message, "error"); return; }
-            const realSupportAssignments = supportController?.getSaveAssignments?.();
-            if (Array.isArray(realSupportAssignments)) {
-                coordinate.supportBlockAssignments = realSupportAssignments;
+        } catch (error) {
+            const msg = error.code === "revision_conflict"
+                ? "配置已被外部修改，请刷新页面后重试"
+                : error.message || "自动保存失败";
+            setStatus(msg, "error");
+            if (nodes.saveBtn && state.selectedId === savingId) {
+                nodes.saveBtn.hidden = false;
+                nodes.saveBtn.textContent = "重试保存";
+            }
+        } finally {
+            autoSaveInFlight = false;
+            if (autoSaveQueued && state.selectedId === savingId) {
+                autoSaveQueued = false;
+                scheduleAutoSave(220);
             }
         }
+    }
+
+    /** Explicit save for newly created unsaved drafts (or retry after error) */
+    async function saveCoordinate() {
+        const source = selectedCoordinate();
+        if (!source || busy) return;
+        cancelAutoSave();
+        const coordinate = buildCoordinateFromForm(false);
+        if (!coordinate) return;
         await writeAction(async () => {
             const body = Model.payload(coordinate);
             const previous = new Set(coordinates.filter(item => item.saved).map(item => item.id));
             const path = Model.route(coordinate) + (source.saved ? "/" + source.id : "");
-            const response = await send(path, source.saved ? "PUT" : "POST", body,
-                Boolean(source.saved));
+            const response = await send(path, source.saved ? "PUT" : "POST", body, Boolean(source.saved));
             const collection = coordinate.kind === "point" ? response.coordinates
                 : coordinate.kind === "region" ? response.regions
                     : response.categoryZones;
             const id = source.saved ? source.id : collection.find(item => !previous.has(item.id))?.id;
             if (!id) throw new Error("资源已保存，请重新读取目录。");
             state.selectedId = id;
-            state.showKindPicker = false;
             dirty = false;
-            coordinates.splice(coordinates.indexOf(source), 1);
+            const srcIdx = coordinates.indexOf(source);
+            if (srcIdx >= 0) coordinates.splice(srcIdx, 1);
             if (!source.saved && source.folderId) {
                 await send("/v1/coordinate-resources", "PUT", {
-                    resourceRef: Model.ref({...coordinate, id}), folderId: source.folderId,
+                    resourceRef: Model.ref({...coordinate, id}),
+                    folderId: source.folderId,
                     beforeRef: null
                 }, true);
                 await loadDirectory();
@@ -2783,50 +2815,94 @@
                 return;
             }
             await loadDirectory();
-        }, `${kindLabel(coordinate.kind)}已保存。`);
+        }, `${kindLabel(coordinate.kind)}已保存`);
     }
 
-    /** @returns {void} */
-    function duplicateCoordinate() {
+    // ==================== 新建、复制、删除、文件夹操作 ====================
+    /** @param {string} kind @returns {Coordinate} */
+    function newCoordinate(kind) {
+        const targetFolderId = (activeFolderTab !== "all" && activeFolderTab !== "ungrouped"
+            && folders.some(f => f.id === activeFolderTab)) ? activeFolderTab : "";
+        const base = {
+            id: nextId(),
+            name: `新${kindLabel(kind)}`,
+            kind,
+            folderId: targetFolderId,
+            saved: false
+        };
+        if (kind === "point") return {...base, x: 0, y: 64, z: 0, radius: 3};
+        if (kind === "region") return {...base, region: emptyRegion(), storageEnabled: false, storageMode: "NORMAL"};
+        return {
+            ...base,
+            setupMode: "scan",
+            overallRegion: emptyRegion(),
+            bindings: [emptyBinding()],
+            categoryOptions: defaultCategoryOptions()
+        };
+    }
+
+    function createDraftCoordinate(kind) {
+        setAddMenuOpen(false);
         if (!leaveEditor()) return;
-        const source = selectedCoordinate();
-        if (!source) return;
-        if (source.summary) {
-            setStatus("请重新选择分类区，读取详情后再复制。", "error");
-            return;
-        }
-        const copy = cloneCoordinate(source);
-        if (source.kind === "category-zone" && state.editorKind === "category-zone") {
-            try {
-                const snapshot = scanEditor.snapshot();
-                delete snapshot.reverifyScanOnSave;
-                if (source.scan || snapshot.setupMode === "scan") {
-                    Object.assign(copy, snapshot, {bindings: readCategoryBindings(),
-                        categoryOptions: readCategoryOptions(),
-                        overallRegion: readRegionFields(nodes.categoryOverall),
-                        name: `${nodes.name.value.trim() || source.name} 副本`});
-                    const currentAssignments = supportController?.getSaveAssignments?.();
-                    if (Array.isArray(currentAssignments)) {
-                        copy.supportBlockAssignments = Model.copy(currentAssignments);
-                    }
-                }
-            } catch (error) { setStatus(error.message, "error"); return; }
-        }
+        organizeMode = false;
+        checkedIds.clear();
+        state.editorKind = kind;
+        const coordinate = newCoordinate(kind);
         dirty = false;
-        coordinates.splice(coordinates.indexOf(source) + 1, 0, copy);
-        state.selectedId = copy.id;
-        state.editorKind = copy.kind;
-        state.showKindPicker = false;
-        setStatus(`已复制${kindLabel(copy.kind)}，请按需修改后保存。`, "success");
+        coordinates.unshift(coordinate);
+        state.selectedId = coordinate.id;
+        setStatus(`已创建${kindLabel(kind)}草稿，填好后点击右上角「保存新${kindLabel(kind)}」。`, "");
         render();
         nodes.name.focus();
         nodes.name.select();
     }
 
-    /** @returns {Promise<void>} */
+    function duplicateCoordinate() {
+        setZoneMoreOpen(false);
+        if (!leaveEditor()) return;
+        const source = selectedCoordinate();
+        if (!source) return;
+        if (source.summary) {
+            setStatus("请等待分类区读取详情后再复制。", "error");
+            return;
+        }
+        const copy = {...Model.copy(source), id: nextId(), saved: false, name: `${source.name} 副本`};
+        if (source.kind === "category-zone" && state.editorKind === "category-zone") {
+            try {
+                const snapshot = scanEditor.snapshot();
+                delete snapshot.reverifyScanOnSave;
+                if (source.scan || snapshot.setupMode === "scan") {
+                    Object.assign(copy, snapshot, {
+                        bindings: readCategoryBindings(),
+                        categoryOptions: readCategoryOptions(),
+                        overallRegion: readRegionFields(nodes.categoryOverall),
+                        name: `${nodes.name.value.trim() || source.name} 副本`
+                    });
+                    const currentAssignments = supportController?.getSaveAssignments?.();
+                    if (Array.isArray(currentAssignments)) {
+                        copy.supportBlockAssignments = Model.copy(currentAssignments);
+                    }
+                }
+            } catch (error) {
+                setStatus(error.message, "error");
+                return;
+            }
+        }
+        dirty = false;
+        coordinates.splice(coordinates.indexOf(source) + 1, 0, copy);
+        state.selectedId = copy.id;
+        state.editorKind = copy.kind;
+        setStatus(`已复制${kindLabel(copy.kind)}，修改后点击右上角保存。`, "");
+        render();
+        nodes.name.focus();
+        nodes.name.select();
+    }
+
     async function deleteCoordinate() {
+        setZoneMoreOpen(false);
         const coordinate = selectedCoordinate();
-        if (!coordinate || busy || !window.confirm(`删除“${coordinate.name}”？`)) return;
+        if (!coordinate || busy || !window.confirm(`确认删除「${coordinate.name}」？`)) return;
+        cancelAutoSave();
         if (!coordinate.saved) {
             coordinates.splice(coordinates.indexOf(coordinate), 1);
             dirty = false;
@@ -2840,27 +2916,150 @@
             dirty = false;
             state.selectedId = "";
             await loadDirectory();
-        }, `${kindLabel(coordinate.kind)}已删除。`);
+        }, `${kindLabel(coordinate.kind)}已删除`);
     }
 
-    /** @returns {boolean} */
     function leaveEditor() {
         if (busy) return false;
-        const draft = selectedCoordinate();
-        if ((dirty || draft && !draft.saved)
-                && !window.confirm("当前有未保存的修改，放弃修改并继续？")) return false;
+        const current = selectedCoordinate();
+        if (current && !current.saved) {
+            if (!window.confirm(`新建${kindLabel(current.kind)}「${nodes.name.value.trim() || current.name}」尚未保存，放弃草稿并继续？`)) {
+                return false;
+            }
+            const idx = coordinates.indexOf(current);
+            if (idx >= 0) coordinates.splice(idx, 1);
+        } else if (dirty && current?.saved) {
+            // Flush any debounced edit before switching
+            if (autoSaveTimer) {
+                clearTimeout(autoSaveTimer);
+                autoSaveTimer = null;
+                void runAutoSave();
+            } else if (current.kind === "category-zone" && scanEditor && !scanEditor.canSave()) {
+                if (!window.confirm("当前单片或识别规则尚未确认应用，放弃修改并切换位置？")) {
+                    return false;
+                }
+            }
+        }
         projectionRequest = null;
         dirty = false;
         supportController?.invalidateQueries?.();
         return true;
     }
 
-    /** @param {CategoryOptionsContext} context @returns {void} */
+    function showFolderForm() {
+        if (busy || isReadOnly()) return;
+        nodes.folderForm.hidden = false;
+        nodes.addFolder.hidden = true;
+        nodes.folderName.value = "";
+        nodes.folderName.focus();
+    }
+
+    function hideFolderForm() {
+        nodes.folderForm.hidden = true;
+        if (!isReadOnly()) nodes.addFolder.hidden = false;
+        nodes.folderName.value = "";
+    }
+
+    async function createFolder() {
+        const name = nodes.folderName.value.trim();
+        if (!name) return;
+        await writeAction(async () => {
+            await send("/v1/coordinate-folders", "POST", {name}, true);
+            await loadDirectory(false);
+            const created = folders.find(f => f.name === name);
+            if (created) activeFolderTab = created.id;
+            hideFolderForm();
+            renderLibrary();
+        }, `已新建文件夹「${name}」`);
+    }
+
+    async function finishRenameFolder(folder, rawName) {
+        const nextName = rawName.trim();
+        renamingFolderTabId = "";
+        if (!nextName) {
+            setStatus("文件夹名称不能为空。", "error");
+            renderOrganizeBar();
+            return;
+        }
+        if (nextName === folder.name) {
+            renderOrganizeBar();
+            return;
+        }
+        await writeAction(async () => {
+            await send(`/v1/coordinate-folders/${encodeURIComponent(folder.id)}`, "PUT", {name: nextName}, true);
+            await loadDirectory(false);
+            syncFolderChipDisplay(selectedCoordinate());
+            renderLibrary();
+        }, `文件夹已重命名为「${nextName}」`);
+    }
+
+    async function deleteFolder(folder) {
+        if (busy) return;
+        const movedCount = coordinates.filter(v => v.folderId === folder.id).length;
+        const msg = movedCount > 0
+            ? `删除文件夹「${folder.name}」？其中的 ${movedCount} 个位置会安全退回未分组，不会被删除。`
+            : `删除空文件夹「${folder.name}」？`;
+        if (!window.confirm(msg)) return;
+        await writeAction(async () => {
+            await send(`/v1/coordinate-folders/${encodeURIComponent(folder.id)}`, "DELETE", {}, true);
+            for (const c of coordinates) {
+                if (!c.saved && c.folderId === folder.id) c.folderId = "";
+            }
+            if (activeFolderTab === folder.id) activeFolderTab = "all";
+            renamingFolderTabId = "";
+            await loadDirectory(false);
+            syncFolderChipDisplay(selectedCoordinate());
+            renderLibrary();
+        }, movedCount > 0
+            ? `已删除文件夹「${folder.name}」，${movedCount} 个位置已移回未分组`
+            : `已删除文件夹「${folder.name}」`);
+    }
+
+    async function persistPlacement(moved, message = "分组已自动保存") {
+        const siblings = coordinates.filter(item => item.saved && item.folderId === moved.folderId);
+        const next = siblings[siblings.indexOf(moved) + 1];
+        const success = await writeAction(async () => {
+            await send("/v1/coordinate-resources", "PUT", {
+                resourceRef: Model.ref(moved),
+                folderId: moved.folderId || null,
+                beforeRef: next ? Model.ref(next) : null
+            }, true);
+            await loadDirectory(false);
+        }, message);
+        if (!success && directory) {
+            const drafts = coordinates.filter(item => !item.saved);
+            coordinates.splice(0, coordinates.length, ...drafts, ...Model.resources(directory));
+            renderLibrary();
+        }
+        syncFolderChipDisplay(selectedCoordinate());
+    }
+
+    async function batchMoveChecked(targetFolderId, label) {
+        const items = coordinates.filter(item => item.saved && checkedIds.has(item.id));
+        if (!items.length || busy) return;
+        await writeAction(async () => {
+            for (const item of items) {
+                if (item.folderId === targetFolderId) continue;
+                await send("/v1/coordinate-resources", "PUT", {
+                    resourceRef: Model.ref(item),
+                    folderId: targetFolderId || null,
+                    beforeRef: null
+                }, true);
+            }
+            checkedIds.clear();
+            await loadDirectory(false);
+            syncFolderChipDisplay(selectedCoordinate());
+            renderLibrary();
+        }, `已将 ${items.length} 个位置移至「${label}」`);
+    }
+
+    // ==================== 目录读取、接口同步与权限 ====================
     function populateCacheOptions(context) {
         const control = context.selects.find(item => item.key === "noCacheLocation");
+        if (!control) return;
         const current = control.menu.querySelector(".category-select-option").cloneNode(true);
-        const defaultOpt = new Option("当前存储位置", "inside-box");
-        defaultOpt.dataset.cleanLabel = "当前存储位置";
+        const defaultOpt = new Option("当前储存箱内", "inside-box");
+        defaultOpt.dataset.cleanLabel = "当前储存箱内";
         control.select.replaceChildren(defaultOpt);
         control.menu.replaceChildren(current);
         for (const resource of coordinates.filter(item => item.saved
@@ -2887,16 +3086,15 @@
         control.options = Array.from(control.menu.children);
     }
 
-    /** @param {CategoryOptionsContext} context @param {string} saved @returns {void} */
     function populateUnstackableOverflow(context, saved) {
         const control = context.selects.find(item => item.key === "unstackableOverflowRef");
+        if (!control) return;
         const empty = control.menu.firstElementChild.cloneNode(true);
         const defaultOpt = new Option("不设置", "");
         defaultOpt.dataset.cleanLabel = "不设置";
         control.select.replaceChildren(defaultOpt);
         control.menu.replaceChildren(empty);
-        const resources = coordinates.filter(item => item.saved
-            && ["point", "region"].includes(item.kind));
+        const resources = coordinates.filter(item => item.saved && ["point", "region"].includes(item.kind));
         const choices = resources.map(item => [Model.ref(item), item.name, kindLabel(item.kind), item]);
         if (saved && !choices.some(item => item[0] === saved)) {
             choices.push([saved, "原溢出位置已删除，请重新选择", "失效引用", null]);
@@ -2938,13 +3136,14 @@
         if (selectedCoordinate() === item) render();
     }
 
-    /** @param {boolean} [refreshEditor] @returns {Promise<void>} */
     async function loadDirectory(refreshEditor = true) {
         const response = await S.request("/v1/coordinate-resources", {view: "library"});
         nodes.form.querySelectorAll(".projection-actions").forEach(row => {
             row.hidden = !response.litematicaInstalled;
         });
-        // A folder edit changes placement, not the zone currently open in the form.
+        if (nodes.regionReadProjection && state.editorKind === "region") {
+            nodes.regionReadProjection.hidden = !response.litematicaInstalled;
+        }
         if (!refreshEditor && selectedCoordinate()?.kind === "category-zone") {
             if (response.revision !== directory.revision) {
                 throw new Error("坐标已经变化，请刷新后再编辑。");
@@ -2954,11 +3153,9 @@
             if (zone && !zone.summary && index >= 0) response.categoryZones[index] = zone;
         }
         const drafts = coordinates.filter(item => !item.saved);
-        const collapsed = new Map(folders.map(folder => [folder.id, folder.collapsed]));
         directory = response;
         const order = response.catalog.order || [];
-        const folderValues = response.catalog.folders.map(folder => ({...folder,
-            collapsed: collapsed.get(folder.id) || false}));
+        const folderValues = response.catalog.folders.map(folder => ({...folder}));
         const rank = folder => {
             const index = order.indexOf("folder:" + folder.id);
             return index < 0 ? order.length : index;
@@ -2968,20 +3165,16 @@
         coordinates.splice(0, coordinates.length, ...drafts, ...Model.resources(response));
         if (!selectedCoordinate()) {
             const kind = {"#coordinate-points": "point", "#regions": "region",
-                "#category-zones": "category-zone"}[
-                    window.location.hash];
+                "#category-zones": "category-zone"}[window.location.hash];
             const selected = coordinates.find(item => item.kind === kind) || coordinates[0];
             state.selectedId = selected?.id || "";
             state.editorKind = selected?.kind || kind || "point";
-            syncKindMenu(state.editorKind);
         }
         if (refreshEditor && selectedCoordinate()?.summary) await loadSelectedZone(selectedCoordinate());
         else if (refreshEditor) render();
         else renderLibrary();
     }
 
-    /** @param {string} path @param {string} method @param {object} body
-     * @param {boolean} [revision] @returns {Promise<object>} */
     async function send(path, method, body, revision = false) {
         const response = await S.request(path, {
             method, headers: {"Content-Type": "application/json"},
@@ -2994,231 +3187,144 @@
         return response;
     }
 
-    /** @param {() => Promise<void>} action @param {string} message
-     * @returns {Promise<boolean>} */
     async function writeAction(action, message) {
         if (busy || !S.isConnected()) return false;
-        closeFolderMenu(false);
+        closeAllPopovers();
         busy = true;
         nodes.form.inert = true;
         nodes.list.inert = true;
-        nodes.kindPicker.inert = true;
         nodes.folderForm.inert = true;
-        nodes.add.disabled = nodes.addFolder.disabled = true;
-        document.querySelector(".coordinate-editor").setAttribute("aria-busy", "true");
-        setStatus("正在同步…");
+        if (nodes.add) nodes.add.disabled = true;
+        if (nodes.addFolder) nodes.addFolder.disabled = true;
+        nodes.editorCard?.setAttribute("aria-busy", "true");
+        setSaveIndicator("正在同步…");
         try {
             await action();
-            setStatus(message, "success");
-            nodes.footer.textContent = `${coordinates.length} 个资源 · ${folders.length} 个文件夹`;
+            if (message) setSaveIndicator(message, "", true);
+            if (nodes.noticeBar && nodes.status.dataset.scanBlocked !== "true") {
+                nodes.noticeBar.hidden = !selectedCoordinate() || selectedCoordinate().saved;
+            }
             return true;
         } catch (error) {
-            const message = error.code === "revision_conflict"
-                ? "配置已被外部修改，当前草稿已保留。请刷新页面后再编辑保存。"
+            const msg = error.code === "revision_conflict"
+                ? "配置已被外部修改，当前修改已保留。请刷新页面后再试。"
                 : error.message || "操作失败，请重试。";
-            setStatus(message, "error");
-            nodes.footer.textContent = message;
+            setStatus(msg, "error");
             S.handleError(error, "坐标资源操作失败");
             return false;
         } finally {
             busy = false;
-            nodes.form.inert = nodes.list.inert = nodes.folderForm.inert = false;
-            nodes.kindPicker.inert = false;
-            nodes.add.disabled = nodes.addFolder.disabled = false;
-            document.querySelector(".coordinate-editor").setAttribute("aria-busy", "false");
+            nodes.form.inert = false;
+            nodes.list.inert = false;
+            nodes.folderForm.inert = false;
+            if (nodes.add) nodes.add.disabled = false;
+            if (nodes.addFolder) nodes.addFolder.disabled = false;
+            nodes.editorCard?.setAttribute("aria-busy", "false");
             applyCoordinatePermissions();
         }
     }
 
     function applyCoordinatePermissions() {
-        const readOnly = typeof S.authEnabled === "function" && S.authEnabled()
-            && typeof S.canEditPage === "function" && !S.canEditPage("coordinates");
+        const readOnly = isReadOnly();
         const existingBanner = document.querySelector("#coordinate-readonly-banner");
         if (!readOnly) {
             existingBanner?.remove();
             return;
         }
-        if (!existingBanner) {
-            const shell = document.querySelector(".coordinate-shell");
-            if (shell) {
-                const banner = S.element(
-                    "p",
-                    "auth-readonly-banner",
-                    "当前账号仅有坐标查看权限，不可新增、修改、删除或发起扫描。"
-                );
-                banner.id = "coordinate-readonly-banner";
-                shell.before(banner);
-            }
+        if (!existingBanner && nodes.shell) {
+            const banner = S.element(
+                "p", "auth-readonly-banner",
+                "当前账号仅有坐标查看权限，不可新增、修改、删除或发起扫描。"
+            );
+            banner.id = "coordinate-readonly-banner";
+            nodes.shell.before(banner);
         }
-        nodes.add.hidden = true;
-        nodes.addFolder.hidden = true;
-        nodes.add.disabled = true;
-        nodes.addFolder.disabled = true;
-        nodes.kindPicker.inert = true;
-        nodes.folderForm.inert = true;
-        nodes.form.inert = true;
+        if (nodes.add) nodes.add.hidden = true;
+        if (nodes.addFolder) nodes.addFolder.hidden = true;
+        if (nodes.organizeToggle) nodes.organizeToggle.hidden = true;
+        if (nodes.folderForm) nodes.folderForm.inert = true;
+        if (nodes.form) nodes.form.inert = true;
     }
 
-    /** @param {Coordinate} moved @returns {Promise<void>} */
-    async function persistPlacement(moved) {
-        const siblings = coordinates.filter(item => item.saved && item.folderId === moved.folderId);
-        const next = siblings[siblings.indexOf(moved) + 1];
-        const success = await writeAction(async () => {
-            await send("/v1/coordinate-resources", "PUT", {
-                resourceRef: Model.ref(moved), folderId: moved.folderId || null,
-                beforeRef: next ? Model.ref(next) : null
-            }, true);
-            await loadDirectory(false);
-        }, "坐标目录已保存。");
-        if (!success) {
-            const drafts = coordinates.filter(item => !item.saved);
-            coordinates.splice(0, coordinates.length, ...drafts, ...Model.resources(directory));
-            renderLibrary();
-        }
+    // ==================== 扫描诊断日志弹窗 ====================
+    function openScanLogModal() {
+        setZoneMoreOpen(false);
+        if (!nodes.scanLogModal) return;
+        nodes.scanLogModal.hidden = false;
+        if (nodes.scanLogContent) nodes.scanLogContent.hidden = false;
+        scanEditor?.refreshDiagnostics?.();
+        nodes.scanLogModalClose?.focus();
     }
 
-    nodes.form.addEventListener("input", event => {
-        if (event.target?.closest?.("[data-preview-isolated='true'], [data-support-ui-only='true']")) return;
-        if (projectionRequest) {
-            projectionRequest = null;
-            setStatus("已保留手动输入的内容。");
-        }
-        dirty = true;
-    });
-    nodes.form.addEventListener("change", event => {
-        if (event.target?.closest?.("[data-preview-isolated='true'], [data-support-ui-only='true']")) return;
-        dirty = true;
-    });
-    S.guard?.(() => !busy && !dirty && !coordinates.some(item => !item.saved));
-    window.addEventListener("beforeunload", event => {
-        if (!dirty && !coordinates.some(item => !item.saved)) return;
-        event.preventDefault();
-        event.returnValue = "";
-    }, window.Stowling?.pageEvents);
-    window.addEventListener("hashchange", () => {
-        const kind = {"#coordinate-points": "point", "#regions": "region",
-            "#category-zones": "category-zone"}[window.location.hash];
-        const selected = coordinates.find(item => item.kind === kind);
-        if (!kind || !leaveEditor()) return;
-        state.selectedId = selected?.id || "";
-        state.editorKind = kind;
-        syncKindMenu(kind);
-        render();
-    }, window.Stowling?.pageEvents);
-
-    nodes.kindTrigger.addEventListener("click", () => setKindMenuOpen(!kindMenuOpen));
-    nodes.kindTrigger.addEventListener("keydown", event => {
-        if (!["ArrowDown", "ArrowUp", "Enter", " "].includes(event.key)) return;
-        event.preventDefault();
-        setKindMenuOpen(true, true);
-    });
-    for (const option of nodes.kindOptions) {
-        option.addEventListener("click", () => selectCoordinateKind(option.dataset.coordinateKind));
-    }
-    nodes.kindMenu.addEventListener("keydown", event => {
-        if (event.key === "Escape") {
-            event.preventDefault();
-            setKindMenuOpen(false, true);
-            return;
-        }
-        if (event.key === "Tab") {
-            setKindMenuOpen(false);
-            return;
-        }
-        if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
-        event.preventDefault();
-        let index = nodes.kindOptions.indexOf(document.activeElement);
-        if (event.key === "Home") index = 0;
-        if (event.key === "End") index = nodes.kindOptions.length - 1;
-        if (event.key === "ArrowDown") index = (index + 1) % nodes.kindOptions.length;
-        if (event.key === "ArrowUp") {
-            index = (index - 1 + nodes.kindOptions.length) % nodes.kindOptions.length;
-        }
-        nodes.kindOptions[index].focus();
-    });
-    /** @param {CategorySelect} control @param {() => void} onChange @returns {void} */
-    function bindCategorySelect(control, onChange) {
-        control.trigger.addEventListener("click", () => {
-            const open = control.trigger.getAttribute("aria-expanded") === "true";
-            setCategoryMenuOpen(control, !open);
-        });
-        control.trigger.addEventListener("keydown", event => {
-            if (!["ArrowDown", "ArrowUp", "Enter", " "].includes(event.key)) return;
-            event.preventDefault();
-            setCategoryMenuOpen(control, true, true);
-        });
-        control.menu.addEventListener("click", event => {
-            const option = event.target.closest("[data-category-value]");
-            if (option) selectCategoryOption(control, option.dataset.categoryValue);
-        });
-        control.menu.addEventListener("keydown", event => {
-            if (event.key === "Escape") {
-                event.preventDefault();
-                setCategoryMenuOpen(control, false, true);
-                return;
-            }
-            if (event.key === "Tab") {
-                setCategoryMenuOpen(control, false);
-                return;
-            }
-            if (event.key === "Enter" || event.key === " ") {
-                event.preventDefault();
-                const option = /** @type {HTMLButtonElement} */ (document.activeElement);
-                selectCategoryOption(control, option.dataset.categoryValue);
-                return;
-            }
-            if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
-            event.preventDefault();
-            let index = control.options.indexOf(document.activeElement);
-            if (event.key === "Home") index = 0;
-            if (event.key === "End") index = control.options.length - 1;
-            if (event.key === "ArrowDown") index = (index + 1) % control.options.length;
-            if (event.key === "ArrowUp") {
-                index = (index - 1 + control.options.length) % control.options.length;
-            }
-            control.options[index]?.focus();
-        });
-        control.select.addEventListener("change", () => {
-            syncCategorySelect(control);
-            onChange();
-        });
+    function closeScanLogModal() {
+        if (!nodes.scanLogModal) return;
+        nodes.scanLogModal.hidden = true;
     }
 
-    /** @param {CategoryOptionsContext} context @returns {void} */
-    function showArrangement(fields) {
-        const order = fields["arrangement"].value;
-        const byPercent = fields["quota-unit"].value === "percent";
-        const amount = fields[byPercent ? "bulk-percent" : "bulk-stacks"].valueAsNumber;
-        const reserve = Math.min(54, Math.max(0, Math.floor(byPercent ? (amount || 0) * 54 / 100 : (amount || 0))));
-        const preview = fields["chest-preview"];
-        preview.hidden = order === "none";
-        fields["quota-summary"].textContent = `双箱 · 散货 ${reserve} 格 / 盒子 ${54 - reserve} 格`
-            + (preview.hidden ? "" : " · 绿为散货，紫为盒子");
-        preview.replaceChildren();
-        if (preview.hidden) return;
-        const boxesFirst = order.endsWith("-box");
-        const first = boxesFirst ? 54 - reserve : reserve;
-        const count = Math.ceil(first * 0.6);
-        const start = order.startsWith("fixed") ? first : count;
-        const end = start + Math.ceil((54 - first) * 0.6);
-        for (let i = 0; i < 54; i++) {
-            const cell = document.createElement("i");
-            if (i < count || (i >= start && i < end)) {
-                cell.className = (i < count) === boxesFirst ? "box" : "loose";
-            }
-            preview.append(cell);
-        }
-    }
-
+    // ==================== 绑定选项交互 ====================
     function bindCategoryOptions(context) {
-        context.fields["quota-unit"].addEventListener("change", () => updateCategoryOptionState(context, false));
+        const fields = context.fields;
+        fields["quota-unit"]?.addEventListener("change", () => {
+            updateCategoryOptionState(context, false);
+            if (context === globalCategoryContext) scanEditor?.markStorageChanged?.();
+        });
+        context.quotaUnitButtons?.forEach(btn => {
+            btn.addEventListener("click", () => {
+                const nextUnit = btn.dataset.quotaUnit;
+                if (!nextUnit || fields["quota-unit"].value === nextUnit) return;
+                fields["quota-unit"].value = nextUnit;
+                if (nextUnit === "percent") {
+                    const slots = fields["bulk-stacks"].valueAsNumber || 0;
+                    fields["bulk-percent"].value = String(Math.min(100, Math.max(0, Math.round(slots * 100 / 54))));
+                } else {
+                    const pct = fields["bulk-percent"].valueAsNumber || 0;
+                    fields["bulk-stacks"].value = String(Math.min(54, Math.max(0, Math.floor(pct * 54 / 100))));
+                }
+                fields["quota-unit"].dispatchEvent(new Event("change", {bubbles: true}));
+            });
+        });
+        fields["bulk-range"]?.addEventListener("input", () => {
+            const percent = fields["quota-unit"].value === "percent";
+            const target = fields[percent ? "bulk-percent" : "bulk-stacks"];
+            target.value = fields["bulk-range"].value;
+            showArrangement(fields);
+            if (context === globalCategoryContext) {
+                scanEditor?.refreshOverviewOnly?.();
+                scheduleAutoSave(450);
+            }
+        });
+        fields["bulk-range"]?.addEventListener("change", () => {
+            if (context === globalCategoryContext) scanEditor?.markStorageChanged?.();
+        });
         for (const key of ["bulk-stacks", "bulk-percent", "arrangement"]) {
-            context.fields[key].addEventListener("input", () => showArrangement(context.fields));
+            fields[key]?.addEventListener("input", () => showArrangement(fields));
         }
+        context.stepperButtons?.forEach(btn => {
+            btn.addEventListener("click", () => {
+                const input = fields["per-item-stacks"];
+                if (!input || input.disabled) return;
+                const delta = btn.classList.contains("stepper-dec") ? -1 : 1;
+                const cur = Number.isFinite(input.valueAsNumber) ? input.valueAsNumber : 3;
+                const next = Math.max(1, Math.min(54, cur + delta));
+                if (next === cur) return;
+                input.value = String(next);
+                input.dispatchEvent(new Event("input", {bubbles: true}));
+                input.dispatchEvent(new Event("change", {bubbles: true}));
+            });
+        });
+
         for (const control of context.selects) {
             bindCategorySelect(control, () => {
-                if ([context.fields["storage-method"], context.fields["recognition-mode"]]
-                        .includes(control.select)) {
+                if (control.key === "arrangement") {
+                    showArrangement(fields);
+                    if (context === globalCategoryContext) scanEditor?.markStorageChanged?.();
+                    return;
+                }
+                if (control.key === "noCacheLocation") {
+                    if (context === globalCategoryContext) scanEditor?.markStorageChanged?.();
+                    return;
+                }
+                if ([fields["storage-method"], fields["recognition-mode"]].includes(control.select)) {
                     updateCategoryOptionState(context);
                     if (context === globalCategoryContext) {
                         for (const card of nodes.categoryBindings.children) {
@@ -3228,8 +3334,8 @@
                 }
             });
         }
-        const fields = context.fields;
-        fields["recognition-expand"].addEventListener("click", () => {
+
+        fields["recognition-expand"]?.addEventListener("click", () => {
             setRecognitionGroupOpen(context, !context.recognitionExpanded);
         });
         for (const [key, toggle, stateKey] of [
@@ -3237,12 +3343,12 @@
             ["repeats", "ignore-repeated", "repeatsExpanded"],
             ["bindings", "multi-bindings", "bindingsExpanded"]
         ]) {
-            fields[`${key}-expand`].addEventListener("click", () => {
+            fields[`${key}-expand`]?.addEventListener("click", () => {
                 if (!fields[toggle].checked) return;
                 context[stateKey] = !context[stateKey];
                 updateCustomRuleState(context);
             });
-            fields[toggle].addEventListener("change", () => {
+            fields[toggle]?.addEventListener("change", () => {
                 context[stateKey] = fields[toggle].checked;
                 if (fields[toggle].checked) {
                     if (key === "positions" && !fields["positions-list"].children.length) {
@@ -3255,51 +3361,50 @@
                 updateCustomRuleState(context);
             });
         }
-        fields["add-position"].addEventListener("click", () => {
+        fields["add-position"]?.addEventListener("click", () => {
             appendExcludedPosition(context);
             dirty = true;
             updateCustomRuleState(context, false);
-            fields["positions-list"].lastElementChild.querySelector("input").focus();
+            fields["positions-list"].lastElementChild?.querySelector("input")?.focus();
         });
-        fields["add-rule"].addEventListener("click", () => {
+        fields["add-rule"]?.addEventListener("click", () => {
             appendItemBinding(context);
             dirty = true;
             updateCustomRuleState(context, false);
-            fields["rules-list"].lastElementChild.querySelector("input").focus();
+            fields["rules-list"].lastElementChild?.querySelector("input")?.focus();
         });
-        fields["refill-loose"].addEventListener("change", () => {
+        fields["refill-loose"]?.addEventListener("change", () => {
             updateCategoryOptionState(context);
+            if (context === globalCategoryContext) scanEditor?.markStorageChanged?.();
         });
-        fields["support-expand"].addEventListener("click", () => {
+        fields["refill-full"]?.addEventListener("change", () => {
+            if (context === globalCategoryContext) scanEditor?.markStorageChanged?.();
+        });
+        fields["support-expand"]?.addEventListener("click", () => {
             if (!fields["ignore-support"].checked) return;
             context.supportExpanded = !context.supportExpanded;
             updateCategoryOptionState(context);
         });
-        fields["ignore-support"].addEventListener("change", () => {
+        fields["ignore-support"]?.addEventListener("change", () => {
             context.supportExpanded = fields["ignore-support"].checked;
             updateCategoryOptionState(context);
             if (context === globalCategoryContext) supportController?.syncFromForm?.();
         });
-        fields["support-block"].addEventListener("input", () => {
+        fields["support-block"]?.addEventListener("input", () => {
             if (context === globalCategoryContext) supportController?.syncFromForm?.();
         });
     }
 
-    /** @returns {object} */
+    // ==================== 支撑方块控制器（纯真实模式，已移除演示样例） ====================
     function createSupportBlocksController() {
         const Adapter = window.StowlingSupportBlockAdapter;
         const section = document.querySelector("#support-blocks-section");
         if (!section || !Adapter) {
             return {
-                beginSession() {},
-                syncFromZone() {},
-                syncFromForm() {},
-                applyLiveSelection() {},
-                invalidateQueries() {},
+                beginSession() {}, syncFromZone() {}, syncFromForm() {},
+                applyLiveSelection() {}, invalidateQueries() {},
                 getQueryData: () => ({assignments: [], supportBlockIds: []}),
-                getSummary: () => null,
-                getSaveAssignments: () => null,
-                focusItem() {}
+                getSummary: () => null, getSaveAssignments: () => null, focusItem() {}
             };
         }
         const searchInput = section.querySelector("#support-search");
@@ -3311,10 +3416,6 @@
         const customInput = section.querySelector("#support-custom-input");
         const customAddBtn = section.querySelector("#support-custom-add");
         const addCancelBtn = section.querySelector("#support-add-cancel");
-        const previewToggleBtn = section.querySelector("#support-preview-toggle");
-        const previewBar = section.querySelector("#support-preview-bar");
-        const previewScenariosHost = section.querySelector("#support-preview-scenarios");
-        const previewExitBtn = section.querySelector("#support-preview-exit");
         const loadingBanner = section.querySelector("#support-loading-banner");
         const zoneProblemEl = section.querySelector("#support-zone-problem");
         const zoneProblemText = section.querySelector("#support-zone-problem-text");
@@ -3322,15 +3423,11 @@
         const legacyNotice = section.querySelector("#support-legacy-notice");
         const listHost = section.querySelector("#support-blocks-list");
 
-        let previewMode = false;
-        let activeScenarioId = "normal-warehouse";
-        let previewStates = new Map();
         let sessionId = 0;
         let realContext = {
             sessionId: 0, zone: null, scanDraft: null, detectedSupportIds: [],
             scanning: false, applied: false, valid: false
         };
-        /** @type {Map<string, {itemId: string, dimension: string, position: {x: number, y: number, z: number}}>} */
         let draftAssignments = new Map();
         let draftTouched = false;
         let manualQueryIds = new Set();
@@ -3357,7 +3454,6 @@
         let highlightedItemId = "";
         let feedbackMessage = "";
 
-        /** @returns {void} */
         function resetPickerState() {
             pickingItemId = "";
             pendingCandidatePos = null;
@@ -3370,7 +3466,6 @@
             pickerAutoFocus = false;
         }
 
-        /** @param {unknown} raw @returns {number|null} */
         function parsePickerAxis(raw) {
             const trimmed = String(raw ?? "").trim();
             if (!/^[+-]?\d+$/.test(trimmed)) return null;
@@ -3379,41 +3474,31 @@
             return parsed;
         }
 
-        /** @param {string} raw @returns {number[]|null} */
         function parseSupportCoordPaste(raw) {
             const trimmed = String(raw || "").trim();
             if (!trimmed || /^[+-]?\d+$/.test(trimmed)) return null;
-            if (S.isSetblockCommand(trimmed)) return S.parseCoordinateTriple(trimmed);
+            if (S.isSetblockCommand?.(trimmed)) return S.parseCoordinateTriple(trimmed);
             const tpMatch = trimmed.match(
                 /\btp\s+(?:@[a-z](?:\[[^\]]*\])?\s+|(?![+-]?\d+(?:\.\d+)?\b)[A-Za-z0-9_]+\s+)?([+-]?\d+(?:\.\d+)?)\s+([+-]?\d+(?:\.\d+)?)\s+([+-]?\d+(?:\.\d+)?)\b/i
             );
             const tokens = tpMatch
                 ? [tpMatch[1], tpMatch[2], tpMatch[3]]
-                : trimmed
-                    .replace(/[xyzXYZ]\s*[:=：]?/g, " ")
-                    .split(/[\s,，;；/\\|()（）\[\]]+/)
-                    .filter(Boolean);
+                : trimmed.replace(/[xyzXYZ]\s*[:=：]?/g, " ")
+                    .split(/[\s,，;；/\\|()（）\[\]]+/).filter(Boolean);
             if (tokens.length !== 3) return null;
             const values = [];
             for (const token of tokens) {
                 if (!/^[+-]?\d+(?:\.\d+)?$/.test(token)) return null;
                 const parsed = Math.floor(Number(token));
                 if (!Number.isFinite(parsed) || !Number.isInteger(parsed)
-                        || parsed < -2147483648 || parsed > 2147483647) {
-                    return null;
-                }
+                        || parsed < -2147483648 || parsed > 2147483647) return null;
                 values.push(parsed);
             }
             return values;
         }
 
-        /** @param {object} cand @param {object} pos @returns {number} */
         function candidateDistance(cand, pos) {
-            let best = Math.hypot(
-                cand.position.x - pos.x,
-                cand.position.y - pos.y,
-                cand.position.z - pos.z
-            );
+            let best = Math.hypot(cand.position.x - pos.x, cand.position.y - pos.y, cand.position.z - pos.z);
             if (Array.isArray(cand.storagePositions)) {
                 for (const sp of cand.storagePositions) {
                     const d = Math.hypot(sp.x - pos.x, sp.y - pos.y, sp.z - pos.z);
@@ -3423,21 +3508,17 @@
             return best;
         }
 
-        /** @param {number} dist @returns {string} */
         function formatDistanceLabel(dist) {
             const rounded = Math.round(dist * 10) / 10;
             if (rounded === 0) return "相邻";
             return Number.isInteger(rounded) ? `距 ${rounded} 格` : `距约 ${rounded.toFixed(1)} 格`;
         }
 
-        /** @param {Array<object>} candidates @returns {Array<object>} */
         function sortCandidatesForList(candidates) {
             return [...candidates].sort((a, b) => {
                 const aHasSlice = Number.isInteger(a.sliceIndex) && a.sliceIndex >= 0;
                 const bHasSlice = Number.isInteger(b.sliceIndex) && b.sliceIndex >= 0;
-                if (aHasSlice && bHasSlice && a.sliceIndex !== b.sliceIndex) {
-                    return a.sliceIndex - b.sliceIndex;
-                }
+                if (aHasSlice && bHasSlice && a.sliceIndex !== b.sliceIndex) return a.sliceIndex - b.sliceIndex;
                 if (aHasSlice !== bHasSlice) return aHasSlice ? -1 : 1;
                 if (a.position.y !== b.position.y) return a.position.y - b.position.y;
                 if (a.position.x !== b.position.x) return a.position.x - b.position.x;
@@ -3445,23 +3526,19 @@
             });
         }
 
-        /** @param {Array<object>} candidates @param {{x: string, y: string, z: string}} input @returns {object} */
         function evaluatePickerCoords(candidates, input) {
             const rawX = String(input?.x ?? "").trim();
             const rawY = String(input?.y ?? "").trim();
             const rawZ = String(input?.z ?? "").trim();
             if (!rawX && !rawY && !rawZ) return {status: "empty"};
             const partialOk = raw => raw === "" || /^[+-]?\d*$/.test(raw);
-            if (!partialOk(rawX) || !partialOk(rawY) || !partialOk(rawZ)) {
-                return {status: "invalid"};
-            }
+            if (!partialOk(rawX) || !partialOk(rawY) || !partialOk(rawZ)) return {status: "invalid"};
             const x = parsePickerAxis(rawX);
             const y = parsePickerAxis(rawY);
             const z = parsePickerAxis(rawZ);
             if (x === null || y === null || z === null) {
                 const fullInvalid = [rawX, rawY, rawZ].some(raw =>
-                    raw !== "" && raw !== "-" && raw !== "+" && parsePickerAxis(raw) === null
-                );
+                    raw !== "" && raw !== "-" && raw !== "+" && parsePickerAxis(raw) === null);
                 return {status: fullInvalid ? "invalid" : "incomplete"};
             }
             const pos = {x, y, z};
@@ -3473,19 +3550,14 @@
             }
             const storageMatches = candidates.filter(cand =>
                 Array.isArray(cand.storagePositions)
-                && cand.storagePositions.some(sp => Adapter.samePosition(sp, pos))
-            );
+                && cand.storagePositions.some(sp => Adapter.samePosition(sp, pos)));
             if (storageMatches.length) {
                 const availMatches = storageMatches.filter(cand => cand.available);
                 if (availMatches.length === 1) {
                     return {status: "matched", matchSource: "storage", candidate: availMatches[0], pos};
                 }
                 if (availMatches.length > 1) {
-                    return {
-                        status: "ambiguous-storage",
-                        candidates: sortCandidatesForList(availMatches),
-                        pos
-                    };
+                    return {status: "ambiguous-storage", candidates: sortCandidatesForList(availMatches), pos};
                 }
                 return {status: "unavailable", candidate: storageMatches[0], pos};
             }
@@ -3504,16 +3576,13 @@
             return {status: "not-found", pos, nearest};
         }
 
-        const zhToId = new Map(
-            Object.entries(Adapter.BLOCK_ZH_NAMES).map(([id, zh]) => [zh, id])
-        );
+        const zhToId = new Map(Object.entries(Adapter.BLOCK_ZH_NAMES).map(([id, zh]) => [zh, id]));
 
         S.onLeave?.(() => {
             queryGeneration++;
             queryPending = false;
         });
 
-        /** @param {string} kind @returns {string} */
         function blockIconSvg(kind) {
             const svgs = {
                 quartz: `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3" fill="#f3efe6" stroke="#b6afa0" stroke-width="1.5"/><path d="M6 8h6M12 15h6" stroke="#d1cabd" stroke-width="1.5" stroke-linecap="round"/></svg>`,
@@ -3527,9 +3596,8 @@
             return svgs[kind] || svgs.block;
         }
 
-        /** @param {HTMLElement} host @param {string} itemId @returns {void} */
         function attachLiveBlockIcon(host, itemId) {
-            if (previewMode || typeof S.itemIcon !== "function" || !Adapter.isResourceId(itemId)) return;
+            if (typeof S.itemIcon !== "function" || !Adapter.isResourceId(itemId)) return;
             void S.itemIcon(itemId).then(source => {
                 if (!source || !host.isConnected) return;
                 const img = document.createElement("img");
@@ -3540,18 +3608,16 @@
             }).catch(() => {});
         }
 
-        /** @param {string[]} items @returns {HTMLElement} */
         function createDisplayItemsChips(items) {
             const wrap = document.createElement("span");
             wrap.className = "support-display-chips";
             for (const raw of items || []) {
                 const chip = document.createElement("span");
                 chip.className = "support-display-chip";
-                const label = Adapter.displayNameForBlock(raw);
                 const text = document.createElement("span");
-                text.textContent = label;
+                text.textContent = Adapter.displayNameForBlock(raw);
                 chip.append(text);
-                if (!previewMode && typeof S.itemIcon === "function" && Adapter.isResourceId(raw)) {
+                if (typeof S.itemIcon === "function" && Adapter.isResourceId(raw)) {
                     void S.itemIcon(raw).then(source => {
                         if (!source || !chip.isConnected) return;
                         const img = document.createElement("img");
@@ -3566,50 +3632,39 @@
             return wrap;
         }
 
-        /** @param {string[]} items @returns {string} */
         function formatDisplayItemNames(items) {
             return (items || []).map(raw => Adapter.displayNameForBlock(raw)).join("、");
         }
 
-        /** @param {object} pos @returns {string} */
         function formatPos(pos) {
             return pos ? `X ${pos.x}, Y ${pos.y}, Z ${pos.z}` : "";
         }
 
-        /** @param {object|null} cand @returns {string} */
         function candidateHeading(cand) {
             if (!cand) return "";
             if (cand.sliceIndex === -1 || !cand.columnLabel) return formatPos(cand.position);
             return cand.columnLabel;
         }
 
-        /** @param {object} item @param {object|null} [pos] @param {string} [dim] @returns {object|null} */
         function findMatchedCandidate(item, pos = item?.selectedPosition,
             dim = item?.selectedDimension || item?.dimension) {
             if (!pos || !Array.isArray(item?.candidates)) return null;
             return item.candidates.find(c => Adapter.sameSelection(
-                c.position,
-                c.dimension || item.zoneDimension || item.dimension,
-                pos,
-                dim || item.dimension
+                c.position, c.dimension || item.zoneDimension || item.dimension,
+                pos, dim || item.dimension
             )) || null;
         }
 
-        /** @returns {string} */
         function currentZoneDimension() {
             return String(liveSelection?.dimension || realContext.zone?.dimension
                 || realContext.scanDraft?.dimension || "").trim();
         }
 
-        /** @returns {Array<object>} */
         function currentDraftAssignmentList() {
             return Adapter.normalizeSupportAssignments(
-                Array.from(draftAssignments.values()),
-                currentZoneDimension()
-            );
+                Array.from(draftAssignments.values()), currentZoneDimension());
         }
 
-        /** @returns {string[]} */
         function currentExtraQueryIds() {
             const ids = new Set();
             for (const id of manualQueryIds) ids.add(id);
@@ -3617,22 +3672,10 @@
             return Array.from(ids);
         }
 
-        /** @returns {object} */
-        function ensurePreviewScenario(id) {
-            if (!previewStates.has(id)) {
-                const scenarios = Adapter.previewScenarios();
-                const scenario = scenarios.find(s => s.id === id) || scenarios[0];
-                previewStates.set(scenario.id, Adapter.adaptSupportState({previewScenario: scenario}));
-            }
-            return previewStates.get(id);
-        }
-
-        /** @returns {boolean} */
         function isAreaStale() {
             return Boolean(realContext.scanning && realContext.scanDraft && !realContext.valid);
         }
 
-        /** @returns {void} */
         function clearStaleCandidatesAndPickers() {
             liveSelection = null;
             liveReceived = false;
@@ -3641,7 +3684,6 @@
             feedbackMessage = "";
         }
 
-        /** @returns {object} */
         function rebuildRealState() {
             realState = Adapter.adaptSupportState({
                 zone: realContext.zone,
@@ -3657,19 +3699,10 @@
             return realState;
         }
 
-        /** @returns {object} */
-        function activeState() {
-            if (previewMode) return ensurePreviewScenario(activeScenarioId);
-            return rebuildRealState();
-        }
-
-        /** @param {string} itemId @param {boolean} ignored @returns {void} */
         function setRealItemIgnored(itemId, ignored) {
-            if (previewMode) return;
             const fields = globalCategoryContext.fields;
             const currentIgnored = fields["ignore-support"].checked
-                ? Adapter.parseSupportBlockIds(fields["support-block"].value)
-                : [];
+                ? Adapter.parseSupportBlockIds(fields["support-block"].value) : [];
             const nextSet = new Set(currentIgnored);
             if (ignored) nextSet.add(itemId);
             else nextSet.delete(itemId);
@@ -3681,7 +3714,6 @@
             scanEditor?.markChanged?.();
         }
 
-        /** @param {string} raw @returns {string} */
         function resolveBlockId(raw) {
             const cleaned = String(raw || "").trim();
             if (!cleaned) return "";
@@ -3691,13 +3723,12 @@
             return "";
         }
 
-        /** @param {{userTriggered?: boolean}} [opts] @returns {Promise<void>} */
         async function queryLiveSelection({userTriggered = false} = {}) {
-            if (previewMode || !S.isConnected()) return;
+            if (!S.isConnected()) return;
             const request = scanEditor?.buildSupportQueryRequest?.();
             if (!request) {
                 if (userTriggered) {
-                    setStatus("请先在「布局编辑」完成总选区扫描后再核对支撑位置。", "");
+                    setStatus("请先在「单片与选区」完成总选区扫描后再核对支撑位置。", "");
                 }
                 return;
             }
@@ -3712,10 +3743,9 @@
                     headers: {"Content-Type": "application/json"},
                     body: JSON.stringify(request)
                 });
-                if (reqGen !== queryGeneration || reqSession !== sessionId || previewMode) return;
+                if (reqGen !== queryGeneration || reqSession !== sessionId) return;
                 const hasField = Boolean(
-                    result && Object.prototype.hasOwnProperty.call(result, "supportBlockSelection")
-                );
+                    result && Object.prototype.hasOwnProperty.call(result, "supportBlockSelection"));
                 liveSelection = hasField && result.supportBlockSelection
                     ? Model.copy(result.supportBlockSelection) : null;
                 liveReceived = true;
@@ -3735,52 +3765,12 @@
             }
         }
 
-        /** @param {string} rawInput @returns {void} */
         function addSupportBlock(rawInput) {
             const itemId = resolveBlockId(rawInput);
             if (!itemId) {
                 setStatus("请输入有效的方块中文名或完整方块 ID（例如：石英块 或 minecraft:quartz_block）。", "error");
                 return;
             }
-            if (previewMode) {
-                const current = activeState();
-                const existing = current.items.find(item => item.itemId === itemId);
-                if (existing) {
-                    highlightedItemId = itemId;
-                    searchQuery = "";
-                    if (searchInput) searchInput.value = "";
-                    addOpen = false;
-                    renderSupport();
-                    return;
-                }
-                current.items.push({
-                    itemId,
-                    name: Adapter.displayNameForBlock(itemId),
-                    iconKind: Adapter.iconKindForBlock(itemId),
-                    source: "manual",
-                    dimension: current.dimension || "minecraft:overworld",
-                    zoneDimension: current.dimension || "minecraft:overworld",
-                    ignoreAsSupport: true,
-                    selectedPosition: null,
-                    selectedDimension: "",
-                    candidates: current.available
-                        ? [{sliceIndex: 15, columnLabel: "第 16 列",
-                            position: {x: 116, y: 64, z: 380},
-                            dimension: current.dimension || "minecraft:overworld",
-                            storagePositions: [{x: 116, y: 64, z: 378}],
-                            displayItems: [], available: true, reason: ""}]
-                        : null,
-                    problem: "",
-                    conflictNote: "",
-                    stale: false
-                });
-                highlightedItemId = itemId;
-                if (customInput) customInput.value = "";
-                addOpen = false;
-                renderSupport();
-                return;
-            }
-
             legacyRemovedIds.delete(itemId);
             manualQueryIds.add(itemId);
             highlightedItemId = itemId;
@@ -3791,7 +3781,6 @@
             const canQueryLive = Boolean(scanEditor?.isScanningActive?.())
                 && (!liveReceived || Boolean(liveSelection?.supportSelectionAvailable));
             if (canQueryLive) {
-                // Only queries live candidates; does NOT auto-write into categoryOptions.supportBlock.
                 rebuildRealState();
                 renderSupport();
                 void queryLiveSelection({userTriggered: false});
@@ -3805,37 +3794,10 @@
             }
         }
 
-        /** @returns {void} */
-        function renderPreviewBar() {
-            if (!previewBar || !previewScenariosHost) return;
-            section.dataset.previewIsolated = String(previewMode);
-            previewBar.hidden = !previewMode;
-            previewToggleBtn?.setAttribute("aria-pressed", String(previewMode));
-            if (!previewMode) return;
-            previewScenariosHost.replaceChildren();
-            for (const scenario of Adapter.previewScenarios()) {
-                const btn = document.createElement("button");
-                btn.type = "button";
-                btn.className = "support-scenario-pill";
-                btn.dataset.scenarioId = scenario.id;
-                btn.setAttribute("aria-pressed", String(scenario.id === activeScenarioId));
-                btn.textContent = scenario.name;
-                btn.addEventListener("click", () => {
-                    activeScenarioId = scenario.id;
-                    resetPickerState();
-                    unbindingItemId = "";
-                    feedbackMessage = "";
-                    renderSupport();
-                });
-                previewScenariosHost.append(btn);
-            }
-        }
-
-        /** @returns {void} */
         function renderPresets() {
             if (!presetHost) return;
             presetHost.replaceChildren();
-            const currentIds = new Set(activeState().items.map(item => item.itemId));
+            const currentIds = new Set(rebuildRealState().items.map(item => item.itemId));
             for (const blockId of Adapter.COMMON_SUPPORT_PRESETS) {
                 const chip = document.createElement("button");
                 chip.type = "button";
@@ -3847,16 +3809,15 @@
             }
         }
 
-        /** @param {object} item @param {object} current @returns {HTMLElement} */
         function renderPicker(item, current) {
             const box = document.createElement("div");
             box.className = "support-picker-drawer";
             const candidates = Array.isArray(item.candidates) ? item.candidates : [];
             const sortedCandidates = sortCandidatesForList(candidates);
             const oldMatched = findMatchedCandidate(item, item.selectedPosition, item.selectedDimension);
-            const oldLabel = oldMatched
-                ? candidateHeading(oldMatched)
+            const oldLabel = oldMatched ? candidateHeading(oldMatched)
                 : (item.selectedPosition ? formatPos(item.selectedPosition) : "");
+
             const header = document.createElement("div");
             header.className = "support-picker-head";
             const title = document.createElement("strong");
@@ -3873,7 +3834,7 @@
                 empty.textContent = "已核对现场，当前分类区未找到该材质的可用候选位置。";
                 const close = document.createElement("button");
                 close.type = "button";
-                close.className = "ghost";
+                close.className = "coord-btn coord-btn-ghost coord-btn-sm";
                 close.textContent = "关闭";
                 close.addEventListener("click", () => {
                     resetPickerState();
@@ -3888,11 +3849,7 @@
             const coordRow = document.createElement("div");
             coordRow.className = "support-picker-coord-row";
             const axisInputs = {};
-            const axes = [
-                {key: "x", label: "X"},
-                {key: "y", label: "Y"},
-                {key: "z", label: "Z"}
-            ];
+            const axes = [{key: "x", label: "X"}, {key: "y", label: "Y"}, {key: "z", label: "Z"}];
             for (const axis of axes) {
                 const fieldWrap = document.createElement("label");
                 fieldWrap.className = "support-picker-axis-field";
@@ -3915,9 +3872,8 @@
             }
             const clearCoordBtn = document.createElement("button");
             clearCoordBtn.type = "button";
-            clearCoordBtn.className = "ghost support-picker-clear-btn";
+            clearCoordBtn.className = "coord-btn coord-btn-ghost coord-btn-sm support-picker-clear-btn";
             clearCoordBtn.textContent = "清空";
-            clearCoordBtn.title = "清空已填坐标";
             coordRow.append(clearCoordBtn);
 
             const coordTip = document.createElement("small");
@@ -3939,11 +3895,11 @@
             actions.className = "support-picker-actions";
             const confirmBtn = document.createElement("button");
             confirmBtn.type = "button";
-            confirmBtn.className = "primary";
+            confirmBtn.className = "coord-btn coord-btn-primary coord-btn-sm";
             confirmBtn.textContent = item.selectedPosition ? "确认更换" : "确认选位";
             const cancelBtn = document.createElement("button");
             cancelBtn.type = "button";
-            cancelBtn.className = "ghost";
+            cancelBtn.className = "coord-btn coord-btn-ghost coord-btn-sm";
             cancelBtn.textContent = "取消";
             cancelBtn.addEventListener("click", () => {
                 resetPickerState();
@@ -3991,7 +3947,6 @@
             const filterGroup = document.createElement("div");
             filterGroup.className = "support-picker-filter-pills";
             filterGroup.setAttribute("role", "group");
-            filterGroup.setAttribute("aria-label", "按展示物筛选候选列");
             const filterDefs = [
                 {id: "all", label: `全部 (${sortedCandidates.length})`},
                 {id: "empty", label: `无展示物 (${emptyDisplayCount})`},
@@ -4021,7 +3976,6 @@
             listSearchInput.placeholder = "按列号、坐标或展示物筛选…";
             listSearchInput.value = pickerListSearch;
             listSearchInput.dataset.supportUiOnly = "true";
-            listSearchInput.setAttribute("aria-label", "筛选候选储存列");
             listSearchInput.addEventListener("input", () => {
                 pickerListSearch = listSearchInput.value;
                 renderCandidateStrip();
@@ -4034,7 +3988,6 @@
             const strip = document.createElement("div");
             strip.className = "support-column-strip";
             strip.setAttribute("role", "listbox");
-            strip.setAttribute("aria-label", `${item.name}的实际候选列`);
 
             listBody.append(listControls, strip);
             listSection.append(listToggle, listBody);
@@ -4042,7 +3995,6 @@
 
             let pasteErrorMessage = "";
 
-            /** @param {object} cand @param {string} source @returns {void} */
             function selectCandidate(cand, source = "tile") {
                 if (!cand || !cand.available) return;
                 const candDim = cand.dimension || current.dimension || item.zoneDimension || "";
@@ -4050,9 +4002,7 @@
                 pendingCandidateDim = candDim;
                 pendingMatchSource = source;
                 pickerCoordInput = {
-                    x: String(cand.position.x),
-                    y: String(cand.position.y),
-                    z: String(cand.position.z)
+                    x: String(cand.position.x), y: String(cand.position.y), z: String(cand.position.z)
                 };
                 axisInputs.x.value = pickerCoordInput.x;
                 axisInputs.y.value = pickerCoordInput.y;
@@ -4061,42 +4011,27 @@
                 syncPickerView();
             }
 
-            /** @returns {void} */
             function applyConfirm() {
                 const chosen = findMatchedCandidate(item, pendingCandidatePos, pendingCandidateDim);
-                if (!chosen || !chosen.available) return;
-                if (!previewMode && isAreaStale()) return;
-                const chosenDim = chosen.dimension || current.dimension || item.zoneDimension
-                    || item.dimension || "";
+                if (!chosen || !chosen.available || isAreaStale()) return;
+                const chosenDim = chosen.dimension || current.dimension || item.zoneDimension || item.dimension || "";
                 const chosenLabel = candidateHeading(chosen);
-                if (previewMode) {
-                    item.selectedPosition = {...chosen.position};
-                    item.selectedDimension = chosenDim;
-                    item.dimension = chosenDim || "minecraft:overworld";
-                    item.problem = "";
-                    item.stale = false;
-                } else {
-                    draftAssignments.set(item.itemId, {
-                        itemId: item.itemId,
-                        dimension: chosenDim,
-                        position: {x: chosen.position.x, y: chosen.position.y, z: chosen.position.z}
-                    });
-                    draftTouched = true;
-                }
+                draftAssignments.set(item.itemId, {
+                    itemId: item.itemId,
+                    dimension: chosenDim,
+                    position: {x: chosen.position.x, y: chosen.position.y, z: chosen.position.z}
+                });
+                draftTouched = true;
                 resetPickerState();
-                feedbackMessage = `已设置「${item.name}」→ ${chosenLabel}（${formatPos(chosen.position)}）。`
-                    + (current.previewOnly ? "（演示模式，不会提交给游戏）" : "请前往「布局编辑」确认母版并保存。");
-                if (!previewMode) {
-                    dirty = true;
-                    rebuildRealState();
-                    scanEditor?.markChanged?.();
-                }
+                feedbackMessage = `已设置「${item.name}」→ ${chosenLabel}（${formatPos(chosen.position)}）。请前往「单片与选区」确认单片并应用。`;
+                dirty = true;
+                rebuildRealState();
+                scanEditor?.markChanged?.();
                 renderSupport();
             }
 
             confirmBtn.addEventListener("click", applyConfirm);
 
-            /** @param {object} cand @param {string} [extraTag] @param {string} [source] @returns {HTMLButtonElement} */
             function buildSuggestionButton(cand, extraTag = "", source = "nearest") {
                 const btn = document.createElement("button");
                 btn.type = "button";
@@ -4118,28 +4053,20 @@
                 coord.textContent = formatPos(cand.position);
                 const meta = document.createElement("span");
                 meta.className = "support-nearest-meta";
-                if (cand.displayItems.length) {
-                    meta.textContent = `原有展示物：${formatDisplayItemNames(cand.displayItems)}`;
-                } else {
-                    meta.textContent = "无展示物";
-                }
+                meta.textContent = cand.displayItems.length
+                    ? `原有展示物：${formatDisplayItemNames(cand.displayItems)}` : "无展示物";
                 btn.append(top, coord, meta);
                 btn.addEventListener("click", () => selectCandidate(cand, source));
                 return btn;
             }
 
-            /** @returns {void} */
             function renderCandidateStrip() {
                 if (!pickerListOpen) return;
                 strip.replaceChildren();
                 const q = pickerListSearch.trim().toLowerCase();
                 const visible = sortedCandidates.filter(cand => {
-                    if (pickerListFilter === "empty" && (!cand.available || cand.displayItems.length > 0)) {
-                        return false;
-                    }
-                    if (pickerListFilter === "with-display" && (!cand.available || cand.displayItems.length === 0)) {
-                        return false;
-                    }
+                    if (pickerListFilter === "empty" && (!cand.available || cand.displayItems.length > 0)) return false;
+                    if (pickerListFilter === "with-display" && (!cand.available || cand.displayItems.length === 0)) return false;
                     if (!q) return true;
                     const haystack = [
                         candidateHeading(cand),
@@ -4152,7 +4079,6 @@
                     ].join(" ").toLowerCase();
                     return haystack.includes(q);
                 });
-
                 if (!visible.length) {
                     const noMatch = document.createElement("p");
                     noMatch.className = "support-picker-list-empty";
@@ -4160,25 +4086,18 @@
                     strip.append(noMatch);
                     return;
                 }
-
                 for (const cand of visible) {
                     const candDim = cand.dimension || current.dimension || item.zoneDimension || "";
                     const isSelected = Adapter.sameSelection(
-                        pendingCandidatePos, pendingCandidateDim || candDim, cand.position, candDim
-                    );
+                        pendingCandidatePos, pendingCandidateDim || candDim, cand.position, candDim);
                     const isCurrent = Boolean(item.selectedPosition) && Adapter.sameSelection(
-                        item.selectedPosition, item.selectedDimension || item.dimension,
-                        cand.position, candDim
-                    );
+                        item.selectedPosition, item.selectedDimension || item.dimension, cand.position, candDim);
                     const card = document.createElement("button");
                     card.type = "button";
                     card.className = "support-column-tile";
                     card.setAttribute("role", "option");
                     card.setAttribute("aria-selected", String(isSelected));
                     card.dataset.position = `${cand.position.x},${cand.position.y},${cand.position.z}`;
-                    if (Array.isArray(cand.storagePositions) && cand.storagePositions.length) {
-                        card.dataset.storagePositions = JSON.stringify(cand.storagePositions);
-                    }
                     card.disabled = !cand.available;
                     if (isSelected) card.classList.add("is-selected");
                     if (isCurrent) card.classList.add("is-current");
@@ -4195,11 +4114,9 @@
                         tag.textContent = cand.available ? "当前列" : "原列失效";
                         top.append(tag);
                     }
-
                     const coord = document.createElement("span");
                     coord.className = "support-column-coord";
                     coord.textContent = formatPos(cand.position);
-
                     const display = document.createElement("span");
                     display.className = "support-column-display";
                     if (!cand.available) {
@@ -4225,29 +4142,21 @@
                 }
             }
 
-            /** @returns {void} */
             function syncTileSelectionState() {
                 if (!pickerListOpen) return;
                 for (const tile of strip.querySelectorAll(".support-column-tile")) {
                     const parts = String(tile.dataset.position || "").split(",").map(Number);
-                    const isSelected = Boolean(
-                        pendingCandidatePos && parts.length === 3
+                    const isSelected = Boolean(pendingCandidatePos && parts.length === 3
                         && pendingCandidatePos.x === parts[0]
                         && pendingCandidatePos.y === parts[1]
-                        && pendingCandidatePos.z === parts[2]
-                    );
+                        && pendingCandidatePos.z === parts[2]);
                     tile.classList.toggle("is-selected", isSelected);
                     tile.setAttribute("aria-selected", String(isSelected));
                 }
             }
 
-            /** @returns {void} */
             function syncPickerView() {
-                const hasAnyInput = Boolean(
-                    pickerCoordInput.x.trim() || pickerCoordInput.y.trim() || pickerCoordInput.z.trim()
-                );
-                clearCoordBtn.hidden = !hasAnyInput;
-
+                clearCoordBtn.hidden = !(pickerCoordInput.x.trim() || pickerCoordInput.y.trim() || pickerCoordInput.z.trim());
                 const evalResult = evaluatePickerCoords(candidates, pickerCoordInput);
                 const chosen = findMatchedCandidate(item, pendingCandidatePos, pendingCandidateDim);
 
@@ -4268,9 +4177,7 @@
                     matchFeedback.hidden = false;
                     const err = document.createElement("p");
                     err.className = "support-picker-feedback is-warning";
-                    const label = candidateHeading(evalResult.candidate);
-                    const reason = evalResult.candidate.reason || "目标状态异常";
-                    err.textContent = `该位置不可选（${label}）：${reason}。请换用其他可用坐标。`;
+                    err.textContent = `该位置不可选（${candidateHeading(evalResult.candidate)}）：${evalResult.candidate.reason || "目标状态异常"}。`;
                     matchFeedback.append(err);
                 } else if (evalResult.status === "ambiguous-storage") {
                     matchFeedback.hidden = false;
@@ -4296,11 +4203,7 @@
                         const grid = document.createElement("div");
                         grid.className = "support-nearest-grid";
                         for (const entry of evalResult.nearest) {
-                            grid.append(buildSuggestionButton(
-                                entry.cand,
-                                formatDistanceLabel(entry.dist),
-                                "nearest"
-                            ));
+                            grid.append(buildSuggestionButton(entry.cand, formatDistanceLabel(entry.dist), "nearest"));
                         }
                         matchFeedback.append(sub, grid);
                     }
@@ -4312,11 +4215,8 @@
                 if (chosen && chosen.available) {
                     const chosenDim = chosen.dimension || current.dimension || item.zoneDimension || "";
                     const chosenLabel = candidateHeading(chosen);
-                    const isRebind = Boolean(item.selectedPosition)
-                        && !Adapter.sameSelection(
-                            item.selectedPosition, item.selectedDimension || item.dimension,
-                            chosen.position, chosenDim
-                        );
+                    const isRebind = Boolean(item.selectedPosition) && !Adapter.sameSelection(
+                        item.selectedPosition, item.selectedDimension || item.dimension, chosen.position, chosenDim);
                     if (pendingMatchSource === "storage") {
                         const storageNote = document.createElement("span");
                         storageNote.className = "support-picker-match-pill";
@@ -4331,32 +4231,21 @@
                     const displayCopy = chosen.displayItems.length
                         ? `该列将同时接收「${formatDisplayItemNames(chosen.displayItems)}」与「${item.name}」。`
                         : `该列目前没有展示物，确认后仍会保留该列接收「${item.name}」，不会被跳过。`;
-                    const rebindCopy = isRebind
-                        ? `改绑后，${oldLabel}将不再因本条规则接收「${item.name}」。`
-                        : "";
-                    const storageCopy = chosen.storagePositions?.length
-                        ? `目标储存列坐标：${chosen.storagePositions.map(formatPos).join(" / ")}。`
-                        : "";
-                    detail.textContent = `${displayCopy}${rebindCopy}${storageCopy}仓库中其余作为支撑的「${item.name}」继续忽略。`;
+                    const rebindCopy = isRebind ? `改绑后，${oldLabel}将不再因本条规则接收「${item.name}」。` : "";
+                    detail.textContent = `${displayCopy}${rebindCopy}仓库中其余作为支撑的「${item.name}」继续忽略。`;
                     preview.append(headline, detail);
                 } else {
                     const prompt = document.createElement("p");
                     prompt.textContent = "在上方输入完整 X / Y / Z 坐标自动匹配，或展开下方候选列列表点选查看预览。";
                     preview.append(prompt);
                 }
-
                 confirmBtn.disabled = !chosen || !chosen.available;
                 syncTileSelectionState();
             }
 
-            /** @returns {void} */
             function handleCoordInputChange() {
                 pasteErrorMessage = "";
-                pickerCoordInput = {
-                    x: axisInputs.x.value,
-                    y: axisInputs.y.value,
-                    z: axisInputs.z.value
-                };
+                pickerCoordInput = {x: axisInputs.x.value, y: axisInputs.y.value, z: axisInputs.z.value};
                 const evalResult = evaluatePickerCoords(candidates, pickerCoordInput);
                 if (evalResult.status === "matched" && evalResult.candidate?.available) {
                     const cand = evalResult.candidate;
@@ -4388,9 +4277,6 @@
                     pasteErrorMessage = "";
                     [axisInputs.x, axisInputs.y, axisInputs.z].forEach((control, idx) => {
                         control.value = String(values[idx]);
-                        control.classList.remove("is-pasted");
-                        void control.offsetWidth;
-                        control.classList.add("is-pasted");
                     });
                     handleCoordInputChange();
                 });
@@ -4405,9 +4291,7 @@
             clearCoordBtn.addEventListener("click", () => {
                 pasteErrorMessage = "";
                 pickerCoordInput = {x: "", y: "", z: ""};
-                axisInputs.x.value = "";
-                axisInputs.y.value = "";
-                axisInputs.z.value = "";
+                axisInputs.x.value = axisInputs.y.value = axisInputs.z.value = "";
                 pendingCandidatePos = null;
                 pendingCandidateDim = "";
                 pendingMatchSource = "";
@@ -4425,19 +4309,16 @@
 
             if (pickerListOpen) renderCandidateStrip();
             syncPickerView();
-
             if (pickerAutoFocus) {
                 pickerAutoFocus = false;
                 queueMicrotask(() => {
                     if (axisInputs.x.isConnected) axisInputs.x.focus({preventScroll: true});
                 });
             }
-
             return box;
         }
 
-        /** @param {object} item @param {object} current @returns {HTMLElement} */
-        function renderUnbindConfirm(item, current) {
+        function renderUnbindConfirm(item) {
             const box = document.createElement("div");
             box.className = "support-unbind-confirm";
             const matched = findMatchedCandidate(item);
@@ -4445,36 +4326,26 @@
                 ? `${matched.columnLabel}（${formatPos(item.selectedPosition)}）`
                 : formatPos(item.selectedPosition);
             const copyEl = document.createElement("p");
-            copyEl.textContent = `确认解除「${item.name}」在 ${where} 的指定？仅移除本条指定并恢复原有忽略设置，保留原有展示物与其他手动规则。`;
+            copyEl.textContent = `确认解除「${item.name}」在 ${where} 的指定？仅移除本条指定并恢复原有忽略设置。`;
             const actions = document.createElement("div");
             actions.className = "support-picker-actions";
             const confirmBtn = document.createElement("button");
             confirmBtn.type = "button";
-            confirmBtn.className = "danger";
+            confirmBtn.className = "coord-btn coord-btn-danger coord-btn-sm";
             confirmBtn.textContent = "确认解除";
             confirmBtn.addEventListener("click", () => {
-                if (previewMode) {
-                    item.selectedPosition = null;
-                    item.selectedDimension = "";
-                    item.problem = "";
-                    item.stale = false;
-                } else {
-                    draftAssignments.delete(item.itemId);
-                    draftTouched = true;
-                }
+                draftAssignments.delete(item.itemId);
+                draftTouched = true;
                 unbindingItemId = "";
-                feedbackMessage = `已解除「${item.name}」的指定位置，恢复原忽略设置。`
-                    + (current.previewOnly ? "（演示模式，不会提交给游戏）" : "");
-                if (!previewMode) {
-                    dirty = true;
-                    rebuildRealState();
-                    scanEditor?.markChanged?.();
-                }
+                feedbackMessage = `已解除「${item.name}」的指定位置，恢复原忽略设置。`;
+                dirty = true;
+                rebuildRealState();
+                scanEditor?.markChanged?.();
                 renderSupport();
             });
             const cancelBtn = document.createElement("button");
             cancelBtn.type = "button";
-            cancelBtn.className = "ghost";
+            cancelBtn.className = "coord-btn coord-btn-ghost coord-btn-sm";
             cancelBtn.textContent = "取消";
             cancelBtn.addEventListener("click", () => {
                 unbindingItemId = "";
@@ -4485,42 +4356,35 @@
             return box;
         }
 
-        /** @returns {void} */
         function renderSupport() {
-            const current = activeState();
-            renderPreviewBar();
+            const current = rebuildRealState();
             addPanel.hidden = !addOpen;
             if (addOpen) renderPresets();
 
-            const showToolbarRecheck = !previewMode && Boolean(scanEditor?.isScanningActive?.());
+            const showToolbarRecheck = Boolean(scanEditor?.isScanningActive?.());
             if (toolbarRecheckBtn) {
                 toolbarRecheckBtn.hidden = !showToolbarRecheck;
                 toolbarRecheckBtn.disabled = queryPending;
                 toolbarRecheckBtn.textContent = queryPending ? "核对中…" : "重新核对";
             }
-            if (loadingBanner) {
-                loadingBanner.hidden = previewMode || !queryPending;
-            }
-            const effectiveZoneProblem = previewMode
-                ? current.problem
-                : (queryError || current.problem);
+            if (loadingBanner) loadingBanner.hidden = !queryPending;
+
+            const effectiveZoneProblem = queryError || current.problem;
             if (zoneProblemEl && zoneProblemText) {
                 zoneProblemEl.hidden = !effectiveZoneProblem;
                 zoneProblemText.textContent = effectiveZoneProblem || "";
             }
             if (recheckBtn) {
-                if (!previewMode && current.areaStale) {
+                if (current.areaStale) {
                     recheckBtn.disabled = false;
                     recheckBtn.textContent = "去重新扫描 →";
                 } else {
-                    recheckBtn.disabled = !previewMode && queryPending;
-                    recheckBtn.textContent = !previewMode && queryPending ? "核对中…" : "重新核对";
+                    recheckBtn.disabled = queryPending;
+                    recheckBtn.textContent = queryPending ? "核对中…" : "重新核对";
                 }
             }
             if (legacyNotice) {
-                if (previewMode) {
-                    legacyNotice.hidden = current.available;
-                } else if (current.areaStale || queryPending || queryError
+                if (current.areaStale || queryPending || queryError
                         || !realContext.scanning || !realContext.scanDraft) {
                     legacyNotice.hidden = true;
                 } else {
@@ -4551,7 +4415,7 @@
                 empty.className = "support-empty-state";
                 empty.textContent = current.items.length
                     ? "没有匹配的支撑方块，可清除搜索词或手动添加。"
-                    : "尚未检测到支撑方块；完成扫描后会自动列出，也可点右上角「添加种类」或「演示样例」体验。";
+                    : "尚未检测到支撑方块；在「单片与选区」完成扫描后会自动列出，也可点右上角「＋ 添加种类」手动补充。";
                 listHost.append(empty);
                 return;
             }
@@ -4566,7 +4430,6 @@
 
                 const row = document.createElement("div");
                 row.className = "support-item-main";
-
                 const identity = document.createElement("div");
                 identity.className = "support-item-identity";
                 const icon = document.createElement("span");
@@ -4607,53 +4470,36 @@
                 metaLine.className = "support-item-meta";
                 if (item.problem) {
                     metaLine.classList.add("is-problem");
-                    const posPrefix = item.selectedPosition
-                        ? `实际位置：${formatPos(item.selectedPosition)}`
-                            + (item.selectedDimension && current.dimension
-                                && Adapter.normalizeDimension(item.selectedDimension)
-                                !== Adapter.normalizeDimension(current.dimension)
-                                ? `（维度：${item.selectedDimension}）` : "")
-                            + " · "
-                        : "";
+                    const posPrefix = item.selectedPosition ? `实际位置：${formatPos(item.selectedPosition)} · ` : "";
                     metaLine.textContent = `${posPrefix}${item.problem}`;
                 } else if (item.selectedPosition) {
-                    const dimSuffix = item.selectedDimension && current.dimension
-                        && Adapter.normalizeDimension(item.selectedDimension)
-                        !== Adapter.normalizeDimension(current.dimension)
-                        ? `（维度：${item.selectedDimension}）` : "";
-                    metaLine.append(document.createTextNode(
-                        `实际位置：${formatPos(item.selectedPosition)}${dimSuffix}`
-                    ));
+                    metaLine.append(document.createTextNode(`实际位置：${formatPos(item.selectedPosition)}`));
                     if (matched) {
                         if (matched.displayItems.length) {
-                            metaLine.append(
-                                document.createTextNode(" · 原有展示物："),
-                                createDisplayItemsChips(matched.displayItems)
-                            );
+                            metaLine.append(document.createTextNode(" · 原有展示物："),
+                                createDisplayItemsChips(matched.displayItems));
                         } else {
                             metaLine.append(document.createTextNode(" · 无展示物（仍保留该列）"));
                         }
                     } else if (effectiveZoneProblem) {
                         metaLine.append(document.createTextNode(" · 选区暂未就绪，待重新核对"));
-                    } else if (!previewMode && queryPending) {
+                    } else if (queryPending) {
                         metaLine.append(document.createTextNode(" · 正在核对现场候选…"));
                     }
                 } else if (current.areaStale) {
-                    metaLine.textContent = "总选区已变化，请前往「布局编辑」重新扫描后选择位置";
+                    metaLine.textContent = "总选区已变化，请前往「单片与选区」重新扫描后选择位置";
                 } else if (!current.available) {
                     metaLine.textContent = item.ignoreAsSupport
-                        ? "当前作为支撑忽略（实际列选位暂不可用）"
-                        : "未启用忽略";
+                        ? "当前作为支撑忽略（实际列选位暂不可用）" : "未启用忽略";
                 } else if (Array.isArray(item.candidates) && item.candidates.length === 0) {
                     metaLine.textContent = "已核对现场，当前选区未找到该材质的候选储存列";
                 } else if (item.candidates === null) {
-                    metaLine.textContent = !previewMode && queryPending
+                    metaLine.textContent = queryPending
                         ? "正在查询该材质的候选储存列…"
                         : "暂未读取到候选储存列，请待选区加载后重新核对";
                 } else {
                     metaLine.textContent = item.ignoreAsSupport
-                        ? "未指定储存列，当前作为支撑方块全部忽略"
-                        : "未指定储存列（未加入忽略清单）";
+                        ? "未指定储存列，当前作为支撑方块全部忽略" : "未指定储存列（未加入忽略清单）";
                 }
                 copyWrap.append(titleLine, metaLine);
                 if (item.conflictNote) {
@@ -4669,19 +4515,14 @@
 
                 const ignoreToggle = document.createElement("label");
                 ignoreToggle.className = "support-inline-toggle";
-                ignoreToggle.title = "作为支撑方块忽略（不影响下方已指定的单个储存列）";
                 const checkbox = document.createElement("input");
                 checkbox.type = "checkbox";
                 checkbox.checked = Boolean(item.ignoreAsSupport);
                 checkbox.dataset.supportUiOnly = "true";
                 checkbox.setAttribute("aria-label", `忽略支撑方块 ${item.name}`);
                 checkbox.addEventListener("change", () => {
-                    if (previewMode) {
-                        item.ignoreAsSupport = checkbox.checked;
-                    } else {
-                        setRealItemIgnored(item.itemId, checkbox.checked);
-                        rebuildRealState();
-                    }
+                    setRealItemIgnored(item.itemId, checkbox.checked);
+                    rebuildRealState();
                     renderSupport();
                 });
                 const toggleText = document.createElement("span");
@@ -4692,15 +4533,14 @@
                 if (current.areaStale) {
                     const pickBtn = document.createElement("button");
                     pickBtn.type = "button";
-                    pickBtn.className = item.selectedPosition && !item.stale ? "" : "primary";
+                    pickBtn.className = "coord-btn coord-btn-sm";
                     pickBtn.textContent = item.selectedPosition ? "重新选择位置" : "选择位置";
                     pickBtn.disabled = true;
-                    pickBtn.title = "总选区已变化，请先在「布局编辑」重新扫描并核对布局";
                     controls.append(pickBtn);
                     if (item.selectedPosition) {
                         const unbindBtn = document.createElement("button");
                         unbindBtn.type = "button";
-                        unbindBtn.className = "ghost danger";
+                        unbindBtn.className = "coord-btn coord-btn-danger coord-btn-sm";
                         unbindBtn.textContent = "解除";
                         unbindBtn.addEventListener("click", () => {
                             resetPickerState();
@@ -4713,13 +4553,10 @@
                     const hasCandidates = Array.isArray(item.candidates);
                     const pickBtn = document.createElement("button");
                     pickBtn.type = "button";
-                    pickBtn.className = item.selectedPosition && !item.stale ? "" : "primary";
-                    pickBtn.textContent = item.stale
-                        ? "重新选择位置" : item.selectedPosition ? "更换" : "选择位置";
+                    pickBtn.className = item.selectedPosition && !item.stale
+                        ? "coord-btn coord-btn-sm" : "coord-btn coord-btn-primary coord-btn-sm";
+                    pickBtn.textContent = item.stale ? "重新选择位置" : item.selectedPosition ? "更换" : "选择位置";
                     pickBtn.disabled = !hasCandidates;
-                    if (!hasCandidates) {
-                        pickBtn.title = effectiveZoneProblem || "请先等待选区加载完成";
-                    }
                     pickBtn.addEventListener("click", () => {
                         unbindingItemId = "";
                         if (pickingItemId === item.itemId) {
@@ -4728,7 +4565,6 @@
                             resetPickerState();
                             pickingItemId = item.itemId;
                             pickerAutoFocus = true;
-                            // Never auto-select the first candidate; only pre-fill current valid selection.
                             const currentValid = findMatchedCandidate(item);
                             if (currentValid && currentValid.available) {
                                 pendingCandidatePos = {...currentValid.position};
@@ -4744,11 +4580,10 @@
                         renderSupport();
                     });
                     controls.append(pickBtn);
-
                     if (item.selectedPosition) {
                         const unbindBtn = document.createElement("button");
                         unbindBtn.type = "button";
-                        unbindBtn.className = "ghost danger";
+                        unbindBtn.className = "coord-btn coord-btn-danger coord-btn-sm";
                         unbindBtn.textContent = "解除";
                         unbindBtn.addEventListener("click", () => {
                             resetPickerState();
@@ -4757,10 +4592,10 @@
                         });
                         controls.append(unbindBtn);
                     }
-                } else if (!previewMode && !item.selectedPosition) {
+                } else if (!item.selectedPosition) {
                     const removeBtn = document.createElement("button");
                     removeBtn.type = "button";
-                    removeBtn.className = "ghost danger";
+                    removeBtn.className = "coord-btn coord-btn-danger coord-btn-sm";
                     removeBtn.textContent = "移除";
                     removeBtn.addEventListener("click", () => {
                         manualQueryIds.delete(item.itemId);
@@ -4770,37 +4605,23 @@
                         renderSupport();
                     });
                     controls.append(removeBtn);
-                } else if (previewMode) {
-                    const removeBtn = document.createElement("button");
-                    removeBtn.type = "button";
-                    removeBtn.className = "ghost danger";
-                    removeBtn.textContent = "移除";
-                    removeBtn.addEventListener("click", () => {
-                        current.items = current.items.filter(entry => entry.itemId !== item.itemId);
-                        renderSupport();
-                    });
-                    controls.append(removeBtn);
                 }
 
                 row.append(identity, controls);
                 card.append(row);
-
                 if (!current.areaStale && current.available && pickingItemId === item.itemId) {
                     card.append(renderPicker(item, current));
                 }
                 if ((current.available || current.areaStale)
                         && unbindingItemId === item.itemId && item.selectedPosition) {
-                    card.append(renderUnbindConfirm(item, current));
+                    card.append(renderUnbindConfirm(item));
                 }
                 listHost.append(card);
             }
         }
 
         function handleRecheckClick() {
-            if (previewMode) {
-                feedbackMessage = "演示模式：请靠近仓库待区块加载后重新核对，或切换至「正常仓库」样例查看加载后的选位。";
-                renderSupport();
-            } else if (isAreaStale()) {
+            if (isAreaStale()) {
                 scanEditor?.handleNextStepAction?.("layout-setup");
             } else {
                 void queryLiveSelection({userTriggered: true});
@@ -4827,24 +4648,6 @@
                 addSupportBlock(customInput.value);
             }
         });
-        previewToggleBtn?.addEventListener("click", () => {
-            queryGeneration++;
-            queryPending = false;
-            previewMode = !previewMode;
-            resetPickerState();
-            unbindingItemId = "";
-            feedbackMessage = "";
-            renderSupport();
-        });
-        previewExitBtn?.addEventListener("click", () => {
-            queryGeneration++;
-            queryPending = false;
-            previewMode = false;
-            resetPickerState();
-            unbindingItemId = "";
-            feedbackMessage = "";
-            renderSupport();
-        });
         recheckBtn?.addEventListener("click", handleRecheckClick);
         toolbarRecheckBtn?.addEventListener("click", handleRecheckClick);
 
@@ -4863,7 +4666,6 @@
                     applied: Boolean(context?.applied),
                     valid: Boolean(context?.valid)
                 };
-                previewMode = false;
                 resetPickerState();
                 unbindingItemId = "";
                 highlightedItemId = "";
@@ -4875,18 +4677,12 @@
                     ? Model.copy(realContext.zone.supportBlockSelection) : null;
                 liveReceived = Boolean(liveSelection);
                 wasAreaStale = isAreaStale();
-                if (wasAreaStale) {
-                    clearStaleCandidatesAndPickers();
-                }
+                if (wasAreaStale) clearStaleCandidatesAndPickers();
                 draftAssignments = new Map();
                 const initialDim = realContext.zone?.dimension || realContext.scanDraft?.dimension || "";
                 const initialEntries = Adapter.normalizeSupportAssignments(
-                    realContext.zone?.supportBlockAssignments || [],
-                    initialDim
-                );
-                for (const entry of initialEntries) {
-                    draftAssignments.set(entry.itemId, entry);
-                }
+                    realContext.zone?.supportBlockAssignments || [], initialDim);
+                for (const entry of initialEntries) draftAssignments.set(entry.itemId, entry);
                 rebuildRealState();
                 renderSupport();
                 if (realContext.scanning && realContext.scanDraft && realContext.valid) {
@@ -4918,16 +4714,15 @@
                     clearStaleCandidatesAndPickers();
                 } else if (wasAreaStale) {
                     wasAreaStale = false;
-                    if (realContext.scanning && realContext.scanDraft && realContext.valid
-                            && !liveSelection) {
+                    if (realContext.scanning && realContext.scanDraft && realContext.valid && !liveSelection) {
                         rebuildRealState();
-                        if (!previewMode) renderSupport();
+                        renderSupport();
                         void queryLiveSelection({userTriggered: false});
                         return;
                     }
                 }
                 rebuildRealState();
-                if (!previewMode) renderSupport();
+                renderSupport();
             },
             applyLiveSelection(selection, {detectedSupportIds = [], hasField = true,
                 scanDraft = undefined, scanning = undefined, valid = undefined} = {}) {
@@ -4944,16 +4739,15 @@
                     wasAreaStale = true;
                     clearStaleCandidatesAndPickers();
                     rebuildRealState();
-                    if (!previewMode) renderSupport();
+                    renderSupport();
                     return;
                 }
                 wasAreaStale = false;
                 resetPickerState();
                 liveSelection = hasField && selection ? Model.copy(selection) : null;
                 liveReceived = true;
-                // Strictly preserve draftAssignments; never write response selectedPosition back to draft.
                 rebuildRealState();
-                if (!previewMode) renderSupport();
+                renderSupport();
             },
             invalidateQueries({areaChanged = false} = {}) {
                 queryGeneration++;
@@ -4964,15 +4758,11 @@
                 }
             },
             syncFromForm() {
-                if (previewMode) return;
                 rebuildRealState();
                 renderSupport();
             },
             getQueryData() {
-                return {
-                    assignments: currentDraftAssignmentList(),
-                    supportBlockIds: currentExtraQueryIds()
-                };
+                return {assignments: currentDraftAssignmentList(), supportBlockIds: currentExtraQueryIds()};
             },
             getSummary() {
                 const stateNow = realState || rebuildRealState();
@@ -4991,13 +4781,11 @@
                     if (Array.isArray(realContext.zone?.supportBlockAssignments)) {
                         return Adapter.normalizeSupportAssignments(
                             realContext.zone.supportBlockAssignments,
-                            realContext.zone.dimension || realContext.scanDraft?.dimension || ""
-                        );
+                            realContext.zone.dimension || realContext.scanDraft?.dimension || "");
                     }
                     return null;
                 }
-                if (liveSelection?.supportSelectionAvailable
-                        || draftTouched
+                if (liveSelection?.supportSelectionAvailable || draftTouched
                         || Array.isArray(realContext.zone?.supportBlockAssignments)) {
                     return currentDraftAssignmentList();
                 }
@@ -5006,53 +4794,136 @@
             focusItem(itemId) {
                 queryGeneration++;
                 queryPending = false;
-                previewMode = false;
                 highlightedItemId = itemId;
                 renderSupport();
-                const target = listHost.querySelector(`[data-item-id="${CSS.escape(itemId)}"]`);
-                target?.scrollIntoView?.({behavior: "smooth", block: "center"});
+                listHost.querySelector(`[data-item-id="${CSS.escape(itemId)}"]`)
+                    ?.scrollIntoView?.({behavior: "smooth", block: "center"});
             }
         };
     }
 
+    // ==================== 事件绑定与启动 ====================
     bindCategoryOptions(globalCategoryContext);
-    /** @param {boolean} enabled @returns {void} */
-    function syncRegionStorageToggle(enabled) {
-        const active = Boolean(enabled);
-        if (nodes.regionStorageEnabled) {
-            nodes.regionStorageEnabled.checked = active;
-            nodes.regionStorageEnabled.setAttribute("aria-expanded", String(active));
+    supportController = createSupportBlocksController();
+
+    // Top library controls
+    nodes.drawerToggle?.addEventListener("click", () => {
+        libraryDrawerOpen = !libraryDrawerOpen;
+        syncLibraryDrawerOpen();
+    });
+    nodes.search?.addEventListener("input", () => {
+        libraryQuery = nodes.search.value.trim().toLowerCase();
+        if (libraryQuery && !libraryDrawerOpen) {
+            libraryDrawerOpen = true;
+            syncLibraryDrawerOpen();
         }
-        if (nodes.regionStorageModeField) {
-            nodes.regionStorageModeField.hidden = !active;
+        renderLibrary();
+    });
+    nodes.add?.addEventListener("click", () => setAddMenuOpen(!addMenuOpen));
+    nodes.addOptions.forEach(btn => {
+        btn.addEventListener("click", () => createDraftCoordinate(btn.dataset.addKind));
+    });
+    nodes.kindFilterButtons.forEach(btn => {
+        btn.addEventListener("click", () => {
+            const kind = btn.dataset.filterKind || "all";
+            libraryKindFilter = libraryKindFilter === kind ? "all" : kind;
+            renderLibrary();
+        });
+    });
+    nodes.organizeToggle?.addEventListener("click", () => {
+        organizeMode = !organizeMode;
+        checkedIds.clear();
+        renamingFolderTabId = "";
+        renderLibrary();
+    });
+    nodes.addFolder?.addEventListener("click", showFolderForm);
+    nodes.cancelFolder?.addEventListener("click", hideFolderForm);
+    nodes.folderForm?.addEventListener("submit", event => {
+        event.preventDefault();
+        void createFolder();
+    });
+
+    // Editor header controls
+    nodes.folderTrigger?.addEventListener("click", () => setFolderChipOpen(!folderChipOpen));
+    nodes.zoneMoreTrigger?.addEventListener("click", () => setZoneMoreOpen(!zoneMoreOpen));
+    nodes.zoneMenuDuplicate?.addEventListener("click", duplicateCoordinate);
+    nodes.zoneMenuLogs?.addEventListener("click", openScanLogModal);
+    nodes.zoneMenuToggleMode?.addEventListener("click", () => {
+        setZoneMoreOpen(false);
+        scanEditor?.toggleSetupMode?.();
+        updateMetaPill();
+    });
+    nodes.zoneMenuDelete?.addEventListener("click", () => void deleteCoordinate());
+    nodes.duplicate?.addEventListener("click", duplicateCoordinate);
+    nodes.remove?.addEventListener("click", () => void deleteCoordinate());
+
+    nodes.copyPointCoords?.addEventListener("click", async () => {
+        const text = `${nodes.x.value.trim() || 0} ${nodes.y.value.trim() || 0} ${nodes.z.value.trim() || 0}`;
+        try {
+            await navigator.clipboard?.writeText(text);
+            setSaveIndicator(`已复制 ${text}`, "", true);
+        } catch (_) {
+            setSaveIndicator(`坐标：${text}`, "", true);
         }
-        if (nodes.regionStorageOffHint) {
-            nodes.regionStorageOffHint.hidden = active;
+    });
+
+    // Inline name live sync + auto-save
+    nodes.name.addEventListener("input", () => {
+        syncInlineTitleWidth();
+        const current = selectedCoordinate();
+        const text = nodes.name.value.trim() || `${kindLabel(state.editorKind)}编辑`;
+        if (nodes.title) nodes.title.textContent = text;
+        if (nodes.currentName) nodes.currentName.textContent = text;
+        if (current) {
+            const tileName = nodes.list?.querySelector(
+                `.coordinate-item[data-coordinate-id="${CSS.escape(current.id)}"] .coordinate-item-name`
+            );
+            if (tileName) tileName.textContent = text;
         }
-        if (nodes.regionStorageMode) {
-            nodes.regionStorageMode.disabled = !active;
-        }
-        if (regionStorageModeControl?.trigger) {
-            regionStorageModeControl.trigger.disabled = !active;
-        }
-        if (!active && categoryMenuOpen === regionStorageModeControl) {
-            setCategoryMenuOpen(regionStorageModeControl, false);
-        }
+        scanEditor?.syncTitle?.();
+        scheduleAutoSave(550);
+    });
+
+    // Point radius steppers & coordinates
+    const stepRadius = delta => {
+        const cur = integerValue(nodes.radius.value) ?? 0;
+        const next = Math.max(0, Math.min(128, cur + delta));
+        nodes.radius.value = String(next);
+        dirty = true;
+        scheduleAutoSave(0);
+    };
+    nodes.radiusDec?.addEventListener("click", () => stepRadius(-1));
+    nodes.radiusInc?.addEventListener("click", () => stepRadius(1));
+    for (const input of [nodes.x, nodes.y, nodes.z, nodes.radius]) {
+        input?.addEventListener("input", () => scheduleAutoSave(550));
     }
 
-    if (nodes.regionStorageEnabled) {
-        nodes.regionStorageEnabled.addEventListener("change", () => {
-            dirty = true;
-            syncRegionStorageToggle(nodes.regionStorageEnabled.checked);
-        });
+    // Region corners & storage controls
+    for (const corner of [nodes.region.first, nodes.region.second]) {
+        for (const axis of ["x", "y", "z"]) {
+            corner[axis]?.addEventListener("input", () => {
+                updateMetaPill();
+                scheduleAutoSave(550);
+            });
+        }
     }
-    if (regionStorageModeControl) {
-        bindCategorySelect(regionStorageModeControl, () => {
+    nodes.regionStorageEnabled?.addEventListener("change", () => {
+        dirty = true;
+        syncRegionStorageToggle(nodes.regionStorageEnabled.checked);
+        scheduleAutoSave(0);
+    });
+    nodes.regionModeButtons.forEach(btn => {
+        btn.addEventListener("click", () => {
+            const next = btn.dataset.regionMode;
+            if (!next || nodes.regionStorageMode.value === next) return;
+            nodes.regionStorageMode.value = next;
+            syncRegionModeButtons();
             dirty = true;
+            scheduleAutoSave(0);
         });
-        syncCategorySelect(regionStorageModeControl);
-    }
-    supportController = createSupportBlocksController();
+    });
+
+    // Category zone storage cards
     nodes.storageCards.forEach(card => {
         card.addEventListener("click", () => {
             const value = card.dataset.storageChoice;
@@ -5069,23 +4940,18 @@
             }
         });
     });
+
+    // Mount scan editor
     scanEditor = window.StowlingCoordinateScan.create(nodes.categoryFields, {
         setupRow: nodes.categorySetupRow,
-        getTitle: () => nodes.name.value.trim() || selectedCoordinate()?.name || "母版画布",
-        triggerSave: () => nodes.form.requestSubmit(),
-        onCanvasVisibilityChange: inCanvas => {
-            if (inCanvas) {
-                if (shell?.dataset.libraryCollapsed !== "true") {
-                    libraryAutoCollapsed = true;
-                    setLibraryCollapsed(true, {auto: true});
-                }
-            } else if (libraryAutoCollapsed) {
-                libraryAutoCollapsed = false;
-                setLibraryCollapsed(false, {auto: true});
-            }
+        getTitle: () => nodes.name.value.trim() || selectedCoordinate()?.name || "单片母版画布",
+        triggerSave: () => {
+            const cur = selectedCoordinate();
+            if (cur?.saved) void runAutoSave();
+            else nodes.form.requestSubmit();
         },
         readRegion: () => readRegionFields(nodes.categoryOverall),
-        readBindings: readCategoryBindings,
+        readBindings: () => readCategoryBindings(false),
         readBindingsCount: () => nodes.categoryBindings.children.length,
         readGroupExceptions: () => Array.from(nodes.categoryBindings.children, (card, index) => {
             const enabled = card.querySelector(".category-binding-enabled")?.checked;
@@ -5101,36 +4967,38 @@
         readOptions: readCategoryOptions,
         writeOptions: options => writeCategoryOptions(options),
         validStations: () => !standingEditor || standingEditor.valid(),
-        emptyRegion: () => ({first: {x: null, y: null, z: null},
-            second: {x: null, y: null, z: null}}),
+        emptyRegion: () => ({first: {x: null, y: null, z: null}, second: {x: null, y: null, z: null}}),
         bindMode: (row, changed) => {
             const wrap = row.querySelector("[data-category-select]");
-            const control = {key: wrap.dataset.categorySelect || "setupMode", wrap,
+            const control = {
+                key: wrap.dataset.categorySelect || "setupMode",
+                wrap,
                 select: wrap.querySelector("select"),
                 trigger: wrap.querySelector(".category-select-trigger"),
                 current: wrap.querySelector(".category-select-current"),
                 menu: wrap.querySelector(".category-select-menu"),
-                options: [...wrap.querySelectorAll(".category-select-option")]};
+                options: [...wrap.querySelectorAll(".category-select-option")]
+            };
             bindCategorySelect(control, changed);
             return () => syncCategorySelect(control);
         },
-        changed: () => { dirty = true; },
+        changed: () => {
+            dirty = true;
+            updateMetaPill();
+        },
+        onAutoSaveCandidate: ({immediate = false} = {}) => {
+            scheduleAutoSave(immediate ? 0 : 450);
+        },
         getSupportSummary: () => supportController?.getSummary?.() || null,
-        getSupportQueryData: () => supportController?.getQueryData?.()
-            || {assignments: [], supportBlockIds: []},
+        getSupportQueryData: () => supportController?.getQueryData?.() || {assignments: [], supportBlockIds: []},
         focusSupportItem: itemId => supportController?.focusItem?.(itemId),
-        onSessionStart: statePayload => {
-            supportController?.beginSession?.(statePayload);
+        onSessionStart: payload => supportController?.beginSession?.(payload),
+        onStateUpdated: payload => {
+            supportController?.syncFromZone?.(payload);
+            updateMetaPill();
         },
-        onStateUpdated: statePayload => {
-            supportController?.syncFromZone?.(statePayload);
-        },
-        onSupportSelectionReceived: (selection, meta) => {
-            supportController?.applyLiveSelection?.(selection, meta);
-        },
-        onSupportInvalidate: meta => {
-            supportController?.invalidateQueries?.(meta);
-        },
+        onSupportSelectionReceived: (selection, meta) => supportController?.applyLiveSelection?.(selection, meta),
+        onSupportInvalidate: meta => supportController?.invalidateQueries?.(meta),
         syncOptionState: () => {
             updateCategoryOptionState(globalCategoryContext, false);
             for (const card of nodes.categoryBindings.children) {
@@ -5139,26 +5007,19 @@
         },
         reveal,
         setSaveEnabled: (enabled, reason = "", tone = "", meta = {}) => {
-            const submit = nodes.form.querySelector("button[type=submit]");
-            submit.disabled = !enabled;
-            if (!enabled && reason) {
-                submit.title = reason;
-                setStatus(reason, tone, true);
-            } else {
-                submit.removeAttribute("title");
-                if (nodes.status.dataset.scanBlocked === "true") setStatus("");
+            if (nodes.saveBtn) {
+                nodes.saveBtn.disabled = !enabled;
+                if (!enabled && reason) nodes.saveBtn.title = reason;
+                else nodes.saveBtn.removeAttribute("title");
             }
             const nextStep = meta?.nextStep || null;
             nextStepActionType = nextStep?.actionType || "";
-            if (nodes.nextStep && nodes.nextStepText) {
-                if (nextStep && nextStep.text) {
-                    nodes.nextStep.hidden = false;
-                    nodes.nextStep.dataset.tone = nextStep.tone || "idle";
-                    nodes.nextStepText.textContent = nextStep.text;
-                } else {
-                    nodes.nextStep.hidden = true;
-                    nodes.nextStepText.textContent = "";
-                }
+            if (nextStep && nextStep.text) {
+                setStatus(nextStep.text, nextStep.tone || "pending", !enabled);
+            } else if (!enabled && reason) {
+                setStatus(reason, tone || "pending", true);
+            } else if (nodes.status?.dataset.scanBlocked === "true") {
+                setStatus("");
             }
             if (nodes.jumpApply) {
                 const showAction = Boolean(nextStep?.actionLabel && nextStep?.actionType);
@@ -5166,7 +5027,8 @@
                 if (showAction) nodes.jumpApply.textContent = nextStep.actionLabel;
             }
             if (nodes.stageBadge) {
-                if (meta?.stageText) {
+                const showStage = Boolean(meta?.stageText && meta.stageTone !== "applied");
+                if (showStage) {
                     nodes.stageBadge.hidden = false;
                     nodes.stageBadge.textContent = meta.stageText;
                     nodes.stageBadge.dataset.stage = meta.stageTone || "";
@@ -5178,57 +5040,40 @@
             }
         }
     });
+
     nodes.jumpApply?.addEventListener("click", () => {
         if (nextStepActionType) scanEditor?.handleNextStepAction?.(nextStepActionType);
         else scanEditor?.focusApply?.();
     });
-    document.addEventListener("pointerdown", event => {
-        if (kindMenuOpen && !nodes.kindWrap.contains(event.target)) setKindMenuOpen(false);
-        if (categoryMenuOpen && !categoryMenuOpen.wrap.contains(event.target)
-                && !categoryMenuOpen.drawer?.contains(event.target)) {
-            setCategoryMenuOpen(categoryMenuOpen, false);
+
+    // Scan log modal close handlers
+    nodes.scanLogModalClose?.addEventListener("click", closeScanLogModal);
+    nodes.scanLogModal?.addEventListener("click", event => {
+        if (event.target === nodes.scanLogModal) closeScanLogModal();
+    });
+
+    // Global form events
+    nodes.form.addEventListener("input", event => {
+        if (event.target?.closest?.("[data-support-ui-only='true']")) return;
+        if (projectionRequest) {
+            projectionRequest = null;
+            setSaveIndicator("已保留手动输入内容", "", true);
         }
-        if (folderMenuState
-                && !(event.button === 2 && event.target.closest(".coordinate-folder-row"))
-                && !folderMenu.contains(event.target)
-                && !folderMenuState.moreButton.contains(event.target)) {
-            closeFolderMenu(false);
-        }
-    }, window.Stowling?.pageEvents);
-    document.addEventListener("keydown", event => {
-        if (folderMenuState && event.key === "Escape") {
-            event.preventDefault();
-            closeFolderMenu(true);
-            return;
-        }
-        if (categoryMenuOpen && event.key === "Escape") {
-            event.preventDefault();
-            setCategoryMenuOpen(categoryMenuOpen, false, true);
-        }
-    }, window.Stowling?.pageEvents);
-    nodes.list.addEventListener("scroll", () => {
-        if (folderMenuState) closeFolderMenu(false);
-    }, {passive: true});
-    window.addEventListener("resize", () => {
-        if (folderMenuState) closeFolderMenu(false);
-    }, window.Stowling?.pageEvents);
-    nodes.add.addEventListener("click", addCoordinate);
-    nodes.addCategoryBinding.addEventListener("click", addCategoryBinding);
-    nodes.addFolder.addEventListener("click", () => showFolderForm());
-    nodes.cancelFolder.addEventListener("click", hideFolderForm);
-    nodes.folderForm.addEventListener("submit", event => {
-        event.preventDefault();
-        createFolder();
+        dirty = true;
+    });
+    nodes.form.addEventListener("change", event => {
+        if (event.target?.closest?.("[data-support-ui-only='true']")) return;
+        dirty = true;
     });
     nodes.form.addEventListener("submit", event => {
         event.preventDefault();
-        saveCoordinate();
+        void saveCoordinate();
     });
-    nodes.duplicate.addEventListener("click", duplicateCoordinate);
-    nodes.remove.addEventListener("click", deleteCoordinate);
+    nodes.addCategoryBinding?.addEventListener("click", addCategoryBinding);
     nodes.radius.required = false;
+
     nodes.form.querySelectorAll("[data-projection]").forEach(button => {
-        button.addEventListener("click", () => importProjection(button.dataset.projection));
+        button.addEventListener("click", () => void importProjection(button.dataset.projection));
     });
     bindValidatedCoordinateTriple(nodes.x, nodes.y, nodes.z);
     for (const fields of [nodes.region, nodes.categoryOverall]) {
@@ -5236,9 +5081,57 @@
             bindValidatedCoordinateTriple(corner.x, corner.y, corner.z);
         }
     }
+
+    // Outside click & Escape handling
+    document.addEventListener("pointerdown", event => {
+        if (addMenuOpen && !nodes.add.contains(event.target) && !nodes.addMenu.contains(event.target)) {
+            setAddMenuOpen(false);
+        }
+        if (folderChipOpen && !nodes.folderPicker.contains(event.target)) {
+            setFolderChipOpen(false);
+        }
+        if (zoneMoreOpen && !nodes.zoneMoreWrap.contains(event.target)) {
+            setZoneMoreOpen(false);
+        }
+        if (categoryMenuOpen && !categoryMenuOpen.wrap.contains(event.target)
+                && !categoryMenuOpen.drawer?.contains(event.target)) {
+            setCategoryMenuOpen(categoryMenuOpen, false);
+        }
+    }, window.Stowling?.pageEvents);
+
+    document.addEventListener("keydown", event => {
+        if (event.key !== "Escape") return;
+        if (nodes.scanLogModal && !nodes.scanLogModal.hidden) {
+            event.preventDefault();
+            closeScanLogModal();
+            return;
+        }
+        if (addMenuOpen) { event.preventDefault(); setAddMenuOpen(false); return; }
+        if (folderChipOpen) { event.preventDefault(); setFolderChipOpen(false); return; }
+        if (zoneMoreOpen) { event.preventDefault(); setZoneMoreOpen(false); return; }
+        if (categoryMenuOpen) { event.preventDefault(); setCategoryMenuOpen(categoryMenuOpen, false, true); }
+    }, window.Stowling?.pageEvents);
+
+    S.guard?.(() => !busy && !autoSaveInFlight && !coordinates.some(item => !item.saved));
+    window.addEventListener("beforeunload", event => {
+        if (!coordinates.some(item => !item.saved) && !autoSaveInFlight) return;
+        event.preventDefault();
+        event.returnValue = "";
+    }, window.Stowling?.pageEvents);
+    window.addEventListener("hashchange", () => {
+        const kind = {"#coordinate-points": "point", "#regions": "region",
+            "#category-zones": "category-zone"}[window.location.hash];
+        const selected = coordinates.find(item => item.kind === kind);
+        if (!kind || !leaveEditor()) return;
+        state.selectedId = selected?.id || "";
+        state.editorKind = kind;
+        render();
+    }, window.Stowling?.pageEvents);
+
+    syncLibraryDrawerOpen();
     render();
     S.onConnected(async () => {
-        await writeAction(loadDirectory, "坐标资源已同步。");
+        await writeAction(loadDirectory, "坐标资源已同步");
     });
     S.mountPage("coordinates");
 })();

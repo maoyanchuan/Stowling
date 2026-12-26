@@ -50,31 +50,28 @@
         const tabsBar = root.querySelector("#category-workspace-tabs");
         const tabButtons = Array.from(root.querySelectorAll("#category-workspace-tabs [data-zone-tab]"));
         const tabPanels = {
-            overview: root.querySelector("#zone-panel-overview"),
-            classification: root.querySelector("#zone-panel-classification"),
             storage: root.querySelector("#zone-panel-storage"),
-            layout: root.querySelector("#zone-panel-layout")
+            rules: root.querySelector("#zone-panel-rules"),
+            slice: root.querySelector("#zone-panel-slice")
         };
-        const overviewTabBadge = root.querySelector("#zone-tab-overview-badge");
-        const classificationTabBadge = root.querySelector("#zone-tab-classification-badge");
-        const layoutTabBadge = root.querySelector("#zone-tab-layout-badge");
-        const overviewMoreToggle = root.querySelector("#overview-more-toggle");
-        const overviewMorePanel = root.querySelector("#overview-more-panel");
-        const overviewRefreshHost = root.querySelector("#overview-refresh-mode-host");
-        const overviewRefreshBtn = root.querySelector("#overview-refresh-markers");
+        const rulesTabBadge = root.querySelector("#zone-tab-rules-badge");
+        const sliceTabBadge = root.querySelector("#zone-tab-slice-badge");
+        const tabHintEl = root.querySelector("#zone-tab-hint");
+        const overviewRefreshBtn = document.querySelector("#overview-refresh-markers");
         const overviewViewIssuesBtn = root.querySelector("#overview-view-issues");
-        const overviewOpenLayoutBtn = root.querySelector("#overview-open-layout");
-        const overviewOpenStorageBtn = root.querySelector("#overview-open-storage");
-        const overviewOpenClassBtn = root.querySelector("#overview-open-classification");
+        const overviewIssuesDrawer = root.querySelector("#overview-issues-drawer");
+        const overviewIssuesClose = root.querySelector("#overview-issues-close");
         const classAdvToggle = root.querySelector("#classification-advanced-toggle");
         const classAdvPanel = root.querySelector("#classification-advanced-panel");
         const classOpenGroupsBtn = root.querySelector("#classification-open-layout-groups");
         const overallCard = root.querySelector("#category-region-overall-card");
-        const setupCard = root.querySelector("#category-scan-setup-card");
+        const overallSummaryCoords = root.querySelector("#overall-coords-summary");
+        const overallSizeBadge = root.querySelector("#overall-size-badge");
+        const overallEditToggle = root.querySelector("#overall-edit-toggle");
+        const overallCornersEditor = root.querySelector("#overall-corners-editor");
         const canvasStage = root.querySelector("#category-scan-canvas-stage");
         const rulesPanel = root.querySelector("#category-scan-rules-panel");
         const rescanBtn = root.querySelector("#category-scan-rescan");
-        const openCanvasBtn = root.querySelector("#category-scan-open-canvas");
         const fullscreenBtn = root.querySelector("#category-scan-fullscreen");
         const fullscreenExitBtn = root.querySelector("#category-scan-fullscreen-exit");
         const fullscreenTitle = root.querySelector("#category-scan-fullscreen-title");
@@ -85,7 +82,6 @@
         const storageDetailRows = [
             optionsRoot.querySelector("#category-per-item-row"),
             optionsRoot.querySelector("#category-bulk-ratio-row"),
-            optionsRoot.querySelector("#category-arrangement-row"),
             optionsRoot.querySelector("#category-refill-loose-row"),
             optionsRoot.querySelector("#category-refill-full-row"),
             optionsRoot.querySelector("#category-no-cache-row")
@@ -113,7 +109,7 @@
         ].filter(Boolean);
         const recognitionAccordionRow = optionsRoot.querySelector("#category-recognition-expand");
         const recognitionAccordionPanel = optionsRoot.querySelector("#category-recognition-panel");
-        const diagnostics = window.StowlingScanDiagnostics.mount(root, helpers.reveal);
+        const diagnostics = window.StowlingScanDiagnostics.mount(document.body, helpers.reveal);
         root.querySelector("#category-configuration-content").append(
             optionsRoot, root.querySelector(".category-binding-section"));
 
@@ -124,9 +120,6 @@
         }
 
         function mountGlobalSections() {
-            if (overviewRefreshHost && markerRefreshRow) {
-                overviewRefreshHost.append(markerRefreshRow);
-            }
             const manualHost = root.querySelector("#classification-manual-mode-host");
             const posHost = root.querySelector("#classification-positions-host");
             const bindHost = root.querySelector("#classification-bindings-host");
@@ -178,8 +171,9 @@
         let pendingRefreshSave = false;
         let lastRefreshSummary = null;
         let lastStationPreservation = null;
-        let activeTab = "overview";
-        let overviewMoreOpen = false;
+        let activeTab = "storage";
+        let issuesOpen = false;
+        let overallEditorOpen = false;
         let classAdvOpen = false;
         let storageOnlyDirty = false;
         let detectedSupportIds = [];
@@ -225,16 +219,35 @@
             }
             helpers.changed();
             previousMode = mode.value;
-            if (mode.value === "scan" && !draft && activeTab === "overview") activeTab = "layout";
+            if (mode.value === "scan" && !draft) {
+                activeTab = "slice";
+                overallEditorOpen = true;
+            }
             update();
         });
-        const syncMarkerRefreshMode = markerRefreshRow ? helpers.bindMode(markerRefreshRow, () => {
-            if (!draft) return;
-            draft.markerRefreshMode = markerRefreshMode.value === "before-task"
-                ? "before-task" : "manual";
-            helpers.changed();
-            update(false);
-        }) : null;
+        const refreshSegButtons = markerRefreshRow
+            ? Array.from(markerRefreshRow.querySelectorAll("[data-category-value]")) : [];
+        const syncMarkerRefreshMode = markerRefreshRow ? () => {
+            const val = markerRefreshMode?.value === "before-task" ? "before-task" : "manual";
+            refreshSegButtons.forEach(btn => {
+                const activeOpt = btn.dataset.categoryValue === val;
+                btn.setAttribute("aria-selected", String(activeOpt));
+                btn.setAttribute("aria-checked", String(activeOpt));
+            });
+        } : null;
+        refreshSegButtons.forEach(btn => {
+            btn.addEventListener("click", () => {
+                if (!draft || !markerRefreshMode) return;
+                const next = btn.dataset.categoryValue === "before-task" ? "before-task" : "manual";
+                if (markerRefreshMode.value === next) return;
+                markerRefreshMode.value = next;
+                draft.markerRefreshMode = next;
+                syncMarkerRefreshMode?.();
+                helpers.changed();
+                helpers.onAutoSaveCandidate?.();
+                update(false);
+            });
+        });
 
         /** @returns {object|null} */
         function currentRegion() {
@@ -900,10 +913,6 @@
         function renderOverview(scanning, valid) {
             const Adapter = window.StowlingSupportBlockAdapter;
             const options = helpers.readOptions?.() || {};
-            const heading = root.querySelector("#overview-heading");
-            const modePill = root.querySelector("#overview-mode-pill");
-            const checkPill = root.querySelector("#overview-check-pill");
-            const statsNote = root.querySelector("#overview-stats-note");
             const validLabel = root.querySelector("#overview-valid-label");
             const validValue = root.querySelector("#overview-valid-value");
             const validMeta = root.querySelector("#overview-valid-meta");
@@ -911,54 +920,31 @@
             const abnormalValue = root.querySelector("#overview-abnormal-value");
             const abnormalMeta = root.querySelector("#overview-abnormal-meta");
             const abnormalCard = root.querySelector("#overview-card-abnormal");
-            const skippedLabel = root.querySelector("#overview-skipped-label");
-            const skippedValue = root.querySelector("#overview-skipped-value");
-            const skippedMeta = root.querySelector("#overview-skipped-meta");
             const storageValue = root.querySelector("#overview-storage-value");
             const storageMeta = root.querySelector("#overview-storage-meta");
+            const skippedMeta = root.querySelector("#overview-skipped-meta");
             const liveBanner = root.querySelector("#overview-live-banner");
             const issuesList = root.querySelector("#overview-issues-list");
             const issuesCount = root.querySelector("#overview-issues-count");
-            const moreCard = root.querySelector("#overview-more-card");
-            const supportStrip = root.querySelector("#overview-support-strip");
-            const supportSummary = root.querySelector("#overview-support-summary");
-            if (!heading) return;
+            if (!validLabel) return;
 
-            modePill.textContent = scanning ? "扫描生成" : "手动配置";
-            modePill.dataset.mode = scanning ? "scan" : "manual";
             storageValue.textContent = storageMethodLabel(options.storageMethod);
             storageMeta.textContent = storageMethodMeta(options);
 
             const supportInfo = helpers.getSupportSummary?.() || null;
-            if (supportStrip && supportSummary) {
-                if (supportInfo && (supportInfo.total > 0 || supportInfo.problemCount > 0 || supportInfo.zoneProblem)) {
-                    supportStrip.hidden = false;
-                    supportStrip.dataset.tone = (supportInfo.problemCount > 0 || supportInfo.zoneProblem)
-                        ? "warning" : "normal";
-                    const parts = [];
-                    if (supportInfo.total > 0) parts.push(`${supportInfo.total} 种支撑方块`);
-                    if (supportInfo.assignedCount > 0) parts.push(`已指定 ${supportInfo.assignedCount} 处储存列`);
-                    if (supportInfo.problemCount > 0) parts.push(`${supportInfo.problemCount} 处待核对`);
-                    if (supportInfo.zoneProblem) parts.push(supportInfo.zoneProblem);
-                    supportSummary.textContent = parts.join(" · ");
-                } else {
-                    supportStrip.hidden = true;
-                }
-            }
-
-            if (classificationTabBadge) {
+            if (rulesTabBadge) {
                 if (supportInfo && (supportInfo.problemCount > 0 || supportInfo.zoneProblem)) {
-                    classificationTabBadge.hidden = false;
-                    classificationTabBadge.textContent = "待核对";
-                    classificationTabBadge.dataset.tone = "pending";
+                    rulesTabBadge.hidden = false;
+                    rulesTabBadge.textContent = "待核对";
+                    rulesTabBadge.dataset.tone = "pending";
                 } else if (supportInfo && supportInfo.assignedCount > 0) {
-                    classificationTabBadge.hidden = false;
-                    classificationTabBadge.textContent = `${supportInfo.assignedCount} 列`;
-                    classificationTabBadge.dataset.tone = "applied";
+                    rulesTabBadge.hidden = false;
+                    rulesTabBadge.textContent = `${supportInfo.assignedCount} 列`;
+                    rulesTabBadge.dataset.tone = "applied";
                 } else {
-                    classificationTabBadge.hidden = true;
-                    classificationTabBadge.textContent = "";
-                    delete classificationTabBadge.dataset.tone;
+                    rulesTabBadge.hidden = true;
+                    rulesTabBadge.textContent = "";
+                    delete rulesTabBadge.dataset.tone;
                 }
             }
 
@@ -970,70 +956,44 @@
             const totalIssues = abnormalSlices.length + supportProblems.length
                 + (supportInfo?.zoneProblem ? 1 : 0);
 
-            if (overviewTabBadge) {
-                if (totalIssues > 0) {
-                    overviewTabBadge.hidden = false;
-                    overviewTabBadge.textContent = `${totalIssues} 异常`;
-                    overviewTabBadge.dataset.tone = "stale";
-                } else {
-                    overviewTabBadge.hidden = true;
-                    overviewTabBadge.textContent = "";
-                    delete overviewTabBadge.dataset.tone;
-                }
-            }
-
             if (scanning) {
-                heading.textContent = "上次核对概览";
                 const check = Adapter
                     ? Adapter.extractLastCheck(baseline, draft)
                     : {checked: false, totalSlices: null, validSlices: null,
                         abnormalSlices: null, skippedDisplaySlots: null, groupCount: groups.length};
-                validLabel.textContent = "有效片数";
-                abnormalLabel.textContent = "异常片数";
-                skippedLabel.textContent = "跳过展示位";
+                validLabel.textContent = "有效切片";
+                abnormalLabel.textContent = "异常状态";
                 if (!check.checked) {
                     validValue.textContent = "尚未核对";
-                    validMeta.textContent = draft ? "母版已生成，尚未完成核对" : "尚未执行扫描";
+                    validMeta.textContent = draft ? `每片 ${Math.max(1, check.groupCount)} 组 · 待确认` : "请先扫描选区";
                     abnormalValue.textContent = "—";
                     abnormalMeta.textContent = "核对后显示";
-                    skippedValue.textContent = "—";
-                    skippedMeta.textContent = "按展示位统计";
+                    if (skippedMeta) skippedMeta.textContent = "";
                     if (abnormalCard) delete abnormalCard.dataset.tone;
-                    checkPill.hidden = false;
-                    checkPill.textContent = "尚未核对";
-                    checkPill.dataset.tone = "idle";
-                    statsNote.textContent = draft
-                        ? `当前母版含 ${check.groupCount} 组绑定；请先在「布局编辑」确认母版并应用以生成核对记录。`
-                        : "尚未有上次核对记录；请前往「布局编辑」填写总选区并开始扫描。";
                 } else {
                     validValue.textContent = `${check.validSlices} / ${check.totalSlices} 片`;
-                    validMeta.textContent = "上次核对记录（按片统计）";
-                    abnormalValue.textContent = `${check.abnormalSlices} 片`;
-                    abnormalMeta.textContent = check.abnormalSlices > 0 ? "异常片已留空，可展开排查" : "全部通过核对";
-                    if (abnormalCard) {
-                        abnormalCard.dataset.tone = check.abnormalSlices > 0 ? "warning" : "good";
+                    validMeta.textContent = `每片 ${Math.max(1, check.groupCount)} 组绑定`;
+                    abnormalValue.textContent = totalIssues > 0 ? `${totalIssues} 处异常` : "全部正常";
+                    abnormalMeta.textContent = totalIssues > 0 ? "异常片已跳过，可点查看明细" : "全部通过核对";
+                    if (skippedMeta) {
+                        skippedMeta.textContent = check.skippedDisplaySlots > 0
+                            ? `跳过 ${check.skippedDisplaySlots} 个空展示位` : "";
                     }
-                    skippedValue.textContent = check.skippedDisplaySlots === null
-                        ? "未知" : `${check.skippedDisplaySlots} 个`;
-                    skippedMeta.textContent = "按展示位单独统计";
-                    checkPill.hidden = false;
-                    checkPill.textContent = check.abnormalSlices > 0 ? `存在 ${check.abnormalSlices} 片异常` : "核对正常";
-                    checkPill.dataset.tone = check.abnormalSlices > 0 ? "warning" : "good";
-                    statsNote.textContent = `每片含 ${Math.max(1, check.groupCount)} 组绑定 · 按「片」和「展示位」分别统计（一片可含多组，不拿片数充当储存列数）。`;
+                    if (abnormalCard) {
+                        abnormalCard.dataset.tone = totalIssues > 0 ? "warning" : "good";
+                    }
                 }
                 if (overviewRefreshBtn) {
                     const canRefresh = Boolean(applied && valid);
                     overviewRefreshBtn.hidden = false;
                     overviewRefreshBtn.disabled = pending || !canRefresh || groups.some(group =>
                         !group.markerRegion || !group.storageRegion);
-                    overviewRefreshBtn.textContent = pending ? "正在更新展示物…" : "更新展示物";
+                    overviewRefreshBtn.textContent = pending ? "更新中…" : "更新展示物";
                 }
                 if (overviewViewIssuesBtn) {
-                    overviewViewIssuesBtn.hidden = false;
-                    overviewViewIssuesBtn.textContent = totalIssues > 0
-                        ? `查看异常 (${totalIssues})` : "查看异常";
+                    overviewViewIssuesBtn.hidden = totalIssues === 0;
+                    overviewViewIssuesBtn.textContent = issuesOpen ? "收起明细" : "查看明细";
                 }
-                if (moreCard) moreCard.hidden = false;
                 if (liveBanner) {
                     if (pendingRefreshSave && lastRefreshSummary) {
                         const s = lastRefreshSummary;
@@ -1044,23 +1004,21 @@
                         const suffix = parts.length ? `（${parts.join("，")}）` : "";
                         liveBanner.hidden = false;
                         liveBanner.dataset.tone = "pending";
-                        liveBanner.textContent = `本次展示物更新完成：${s.validSlices} / ${s.totalSlices} 片有效${suffix}。结果尚未写入配置，请点击底部「保存分类区」。`;
+                        liveBanner.textContent = `展示物更新完成：${s.validSlices} / ${s.totalSlices} 片有效${suffix}。`;
                     } else if (draft && !valid) {
                         liveBanner.hidden = false;
                         liveBanner.dataset.tone = "stale";
-                        liveBanner.textContent = "当前草稿总选区已变化，旧核对记录已过期，请前往「布局编辑」重新扫描。";
+                        liveBanner.textContent = "总选区已变化，旧核对记录已过期，请在「单片与选区」重新扫描。";
                     } else if (draft && !applied) {
                         liveBanner.hidden = false;
                         liveBanner.dataset.tone = "pending";
-                        liveBanner.textContent = "当前草稿的识别规则或母版已改动，尚未重新核对；请前往「布局编辑」确认母版并应用。";
+                        liveBanner.textContent = "识别规则或单片已改动，请在「单片与选区」点击「确认单片并应用」。";
                     } else {
                         liveBanner.hidden = true;
                         liveBanner.textContent = "";
                     }
                 }
             } else {
-                heading.textContent = "手动分类区概览";
-                const regionNow = currentRegion();
                 const bindingsCount = helpers.readBindingsCount?.() || 1;
                 const recLabel = {
                     marker: "标识物模式",
@@ -1070,33 +1028,27 @@
                 const scopeLabel = options.scopeMode === "selection" ? "选区模式" : "单片模式";
                 validLabel.textContent = "绑定组数";
                 validValue.textContent = `${bindingsCount} 组`;
-                validMeta.textContent = scopeLabel;
+                validMeta.textContent = `手动配置 · ${scopeLabel}`;
                 abnormalLabel.textContent = "识别模式";
                 abnormalValue.textContent = recLabel;
                 abnormalMeta.textContent = options.recognitionMode === "unstackable"
                     ? "按展示框大类分流" : "手动配置的绑定范围";
+                if (skippedMeta) skippedMeta.textContent = "";
                 if (abnormalCard) delete abnormalCard.dataset.tone;
-                skippedLabel.textContent = "总选区范围";
-                skippedValue.textContent = regionNow
-                    ? `${Math.abs(regionNow.second.x - regionNow.first.x) + 1} × ${Math.abs(regionNow.second.y - regionNow.first.y) + 1} × ${Math.abs(regionNow.second.z - regionNow.first.z) + 1}`
-                    : "未填写";
-                skippedMeta.textContent = regionNow
-                    ? `(${regionNow.first.x}, ${regionNow.first.y}, ${regionNow.first.z}) → (${regionNow.second.x}, ${regionNow.second.y}, ${regionNow.second.z})`
-                    : "可在布局编辑填写";
-                checkPill.hidden = true;
-                statsNote.textContent = "手动配置分类区沿用原管理方式；可在「分类管理」「储存设置」「布局编辑」中分别调整。";
                 if (overviewRefreshBtn) overviewRefreshBtn.hidden = true;
                 if (overviewViewIssuesBtn) overviewViewIssuesBtn.hidden = totalIssues === 0;
-                if (moreCard) moreCard.hidden = totalIssues === 0;
                 if (liveBanner) {
                     liveBanner.hidden = true;
                     liveBanner.textContent = "";
                 }
             }
 
+            if (overviewIssuesDrawer) {
+                overviewIssuesDrawer.hidden = !issuesOpen || totalIssues === 0;
+            }
             if (issuesList && issuesCount) {
                 issuesList.replaceChildren();
-                issuesCount.textContent = totalIssues > 0 ? `共 ${totalIssues} 项异常` : "暂无异常";
+                issuesCount.textContent = totalIssues > 0 ? `异常明细（共 ${totalIssues} 项）` : "暂无异常";
                 if (supportInfo?.zoneProblem) {
                     const li = document.createElement("li");
                     li.className = "overview-issue-item";
@@ -1104,12 +1056,8 @@
                     text.textContent = `支撑方块核对：${supportInfo.zoneProblem}`;
                     const btn = document.createElement("button");
                     btn.type = "button";
-                    btn.className = "ghost";
-                    btn.textContent = "去处理 →";
-                    btn.addEventListener("click", () => {
-                        activeTab = "classification";
-                        update(false);
-                    });
+                    btn.textContent = "去识别规则 →";
+                    btn.addEventListener("click", () => { activeTab = "rules"; update(false); });
                     li.append(text, btn);
                     issuesList.append(li);
                 }
@@ -1122,10 +1070,9 @@
                     text.textContent = `支撑方块「${item.name}」${posText}：${item.problem}`;
                     const btn = document.createElement("button");
                     btn.type = "button";
-                    btn.className = "ghost";
                     btn.textContent = "去选位 →";
                     btn.addEventListener("click", () => {
-                        activeTab = "classification";
+                        activeTab = "rules";
                         update(false);
                         helpers.focusSupportItem?.(item.itemId);
                     });
@@ -1140,32 +1087,50 @@
                     text.textContent = `第 ${slice.index + 1} 片 (${p.x}, ${p.y}, ${p.z})：${slice.reason}`;
                     const btn = document.createElement("button");
                     btn.type = "button";
-                    btn.className = "ghost";
-                    btn.textContent = "在布局查看 →";
+                    btn.textContent = "查看单片 →";
                     btn.addEventListener("click", () => {
-                        activeTab = "layout";
+                        activeTab = "slice";
                         update(false);
                         results?.scrollIntoView?.({behavior: "smooth", block: "center"});
                     });
                     li.append(text, btn);
                     issuesList.append(li);
                 }
-                if (!totalIssues) {
-                    const empty = document.createElement("li");
-                    empty.className = "overview-issue-empty";
-                    empty.textContent = "上次核对未发现异常片或规则冲突。";
-                    issuesList.append(empty);
-                }
-            }
-            if (overviewMoreToggle && overviewMorePanel) {
-                overviewMoreToggle.setAttribute("aria-expanded", String(overviewMoreOpen));
-                overviewMorePanel.hidden = !overviewMoreOpen;
             }
             if (classAdvToggle && classAdvPanel) {
                 classAdvToggle.setAttribute("aria-expanded", String(classAdvOpen));
                 classAdvPanel.hidden = !classAdvOpen;
             }
             renderGroupExceptionsSummary();
+            // 同步顶部紧凑总选区条
+            const regionNow = currentRegion();
+            if (overallSummaryCoords) {
+                overallSummaryCoords.textContent = regionNow
+                    ? `(${regionNow.first.x}, ${regionNow.first.y}, ${regionNow.first.z}) → (${regionNow.second.x}, ${regionNow.second.y}, ${regionNow.second.z})`
+                    : "尚未填写完整总选区";
+            }
+            if (overallSizeBadge) {
+                if (regionNow) {
+                    const dx = Math.abs(regionNow.second.x - regionNow.first.x) + 1;
+                    const dy = Math.abs(regionNow.second.y - regionNow.first.y) + 1;
+                    const dz = Math.abs(regionNow.second.z - regionNow.first.z) + 1;
+                    overallSizeBadge.textContent = `${dx} × ${dy} × ${dz} 格`;
+                    overallSizeBadge.hidden = false;
+                } else {
+                    overallSizeBadge.hidden = true;
+                }
+            }
+            if (overallEditToggle && overallCornersEditor) {
+                const open = overallEditorOpen || !regionNow || (scanning && !draft);
+                overallEditToggle.setAttribute("aria-expanded", String(open));
+                overallEditToggle.textContent = open ? "收起坐标" : "修改选区";
+                overallCornersEditor.hidden = !open;
+            }
+            if (tabHintEl) {
+                tabHintEl.textContent = activeTab === "slice"
+                    ? "调整总选区或单片后请点击「确认单片并应用」"
+                    : "修改储存与规则设置会自动保存，无需重新扫描";
+            }
         }
 
         /** @returns {void} */
@@ -1268,7 +1233,7 @@
 
         /** @param {boolean} next @param {boolean} [autoFit] @returns {void} */
         function setFullscreen(next, autoFit = false) {
-            const allowed = active && mode.value === "scan" && Boolean(draft) && activeTab === "layout";
+            const allowed = active && mode.value === "scan" && Boolean(draft) && activeTab === "slice";
             const target = Boolean(next && allowed);
             if (fullscreen === target) {
                 syncFullscreenUi();
@@ -1284,7 +1249,7 @@
         /** @param {boolean} [animate] @returns {void} */
         function update(animate = true) {
             const scanning = active && mode.value === "scan";
-            const canvasVisible = scanning && Boolean(draft) && activeTab === "layout";
+            const canvasVisible = scanning && Boolean(draft) && activeTab === "slice";
             if (!canvasVisible && fullscreen) setFullscreen(false);
             if (lastCanvasVisible !== canvasVisible) {
                 lastCanvasVisible = canvasVisible;
@@ -1302,34 +1267,32 @@
                 if (!panelEl) continue;
                 panelEl.hidden = !active || key !== activeTab;
             }
-            if (layoutTabBadge) {
+            if (sliceTabBadge) {
                 if (!scanning) {
-                    layoutTabBadge.hidden = true;
-                    layoutTabBadge.textContent = "";
-                    delete layoutTabBadge.dataset.tone;
+                    sliceTabBadge.hidden = true;
+                    sliceTabBadge.textContent = "";
+                    delete sliceTabBadge.dataset.tone;
                 } else if (!draft) {
-                    layoutTabBadge.hidden = false;
-                    layoutTabBadge.textContent = "待扫描";
-                    layoutTabBadge.dataset.tone = "idle";
+                    sliceTabBadge.hidden = false;
+                    sliceTabBadge.textContent = "待扫描";
+                    sliceTabBadge.dataset.tone = "idle";
                 } else if (!valid) {
-                    layoutTabBadge.hidden = false;
-                    layoutTabBadge.textContent = "已过期";
-                    layoutTabBadge.dataset.tone = "stale";
+                    sliceTabBadge.hidden = false;
+                    sliceTabBadge.textContent = "已过期";
+                    sliceTabBadge.dataset.tone = "stale";
                 } else if (applied) {
-                    layoutTabBadge.hidden = false;
-                    layoutTabBadge.textContent = "已应用";
-                    layoutTabBadge.dataset.tone = "applied";
+                    sliceTabBadge.hidden = true;
+                    sliceTabBadge.textContent = "";
+                    delete sliceTabBadge.dataset.tone;
                 } else {
-                    layoutTabBadge.hidden = false;
-                    layoutTabBadge.textContent = "待确认";
-                    layoutTabBadge.dataset.tone = "pending";
+                    sliceTabBadge.hidden = false;
+                    sliceTabBadge.textContent = "待确认";
+                    sliceTabBadge.dataset.tone = "pending";
                 }
             }
             if (overallCard) overallCard.hidden = false;
-            if (setupCard) setupCard.hidden = !scanning;
             if (canvasStage) canvasStage.hidden = !scanning || !draft;
             if (rulesPanel) rulesPanel.hidden = false;
-            if (openCanvasBtn) openCanvasBtn.hidden = true;
             syncStoragePlacement(scanning);
             const showDetails = active && (!scanning || Boolean(draft && expanded));
             helpers.reveal(panel, scanning, false);
@@ -1337,23 +1300,16 @@
             configuration.disabled = !showDetails;
             toggle.hidden = !scanning || !draft;
             toggle.setAttribute("aria-expanded", String(showDetails));
-            const toggleLabel = toggle.querySelector(".category-option-label");
-            if (toggleLabel && toggleLabel.firstChild) {
-                toggleLabel.firstChild.textContent = "绑定组与站位明细";
-            }
-            const layoutHint = root.querySelector("#layout-page-hint");
-            if (layoutHint) {
-                layoutHint.hidden = !scanning;
-            }
+            start.hidden = !scanning;
             start.disabled = pending || !currentRegion();
-            start.textContent = pending ? "正在读取游戏选区…" : draft ? "重新扫描" : "开始扫描";
+            start.textContent = pending ? "扫描中…" : draft ? "重新扫描" : "开始扫描";
             if (rescanBtn) {
                 rescanBtn.disabled = pending || !currentRegion();
-                rescanBtn.textContent = pending ? "正在读取…" : "重新扫描";
+                rescanBtn.textContent = pending ? "扫描中…" : "重新扫描";
             }
             apply.disabled = pending || !valid || groups.some(group =>
                 !group.markerRegion || !group.storageRegion);
-            apply.textContent = applied ? "已应用当前母版" : "确认母版并应用";
+            apply.textContent = applied ? "已应用当前单片" : "确认单片并应用";
             if (applied) apply.disabled = true;
             if (markerRefreshRow && markerRefreshMode) {
                 const showMarkerRefresh = scanning && Boolean(draft);
@@ -1525,49 +1481,38 @@
             let nextStep = null;
             if (active) {
                 if (!scanning) {
-                    nextStep = {tone: "ready",
-                        text: "手动配置分类区，调整完成后可直接点击下方「保存分类区」。",
-                        actionLabel: "", actionType: ""};
+                    nextStep = null;
                 } else if (pending) {
                     nextStep = {tone: "idle", text: "正在读取并核对游戏选区，请稍候…",
                         actionLabel: "", actionType: ""};
                 } else if (!currentRegion()) {
                     nextStep = {tone: "idle",
-                        text: "请先在「布局编辑」填写总选区的 6 个整数坐标。",
-                        actionLabel: activeTab !== "layout" ? "去填写总选区 →" : "",
+                        text: "请先在「单片与选区」填写总选区的 6 个整数坐标。",
+                        actionLabel: activeTab !== "slice" ? "去填写总选区 →" : "",
                         actionType: "layout-setup"};
                 } else if (!draft) {
                     nextStep = {tone: "idle",
-                        text: "请先在「布局编辑」点击「开始扫描」，确认母版并应用后再保存。",
-                        actionLabel: activeTab !== "layout" ? "去扫描 →" : "",
+                        text: "请先在「单片与选区」点击「开始扫描」，确认单片并应用。",
+                        actionLabel: activeTab !== "slice" ? "去扫描 →" : "",
                         actionType: "layout-setup"};
                 } else if (!valid) {
                     nextStep = {tone: "stale",
-                        text: "总选区已变化，旧扫描已过期，请重新扫描并确认母版。",
-                        actionLabel: activeTab !== "layout" ? "去重新扫描 →" : "",
+                        text: "总选区已变化，旧扫描已过期，请重新扫描并确认单片。",
+                        actionLabel: activeTab !== "slice" ? "去重新扫描 →" : "",
                         actionType: "layout-setup"};
                 } else if (lastConfirmEmpty || allFailed) {
                     nextStep = {tone: "error",
-                        text: `当前 0 / ${draft.sliceCount} 片有效，无法保存；请查看异常原因并校正母版。`,
-                        actionLabel: activeTab !== "layout" ? "去布局编辑 →" : "",
+                        text: `当前 0 / ${draft.sliceCount} 片有效，无法保存；请查看异常原因并校正单片。`,
+                        actionLabel: activeTab !== "slice" ? "去单片与选区 →" : "",
                         actionType: "layout-canvas"};
                 } else if (!applied) {
                     nextStep = {tone: "pending",
-                        text: "识别规则或母版已变化，请前往「布局编辑」点击「确认母版并应用」后再保存。",
-                        actionLabel: "去核对并应用 →",
+                        text: "识别规则或单片已变化，请前往「单片与选区」点击「确认单片并应用」。",
+                        actionLabel: activeTab !== "slice" ? "去核对并应用 →" : "",
                         actionType: "layout-apply"};
                 } else if (pendingRefreshSave) {
                     nextStep = {tone: "pending",
-                        text: "已完成展示物更新，当前结果尚未写入配置，请点击「保存分类区」。",
-                        actionLabel: "", actionType: ""};
-                } else if (storageOnlyDirty) {
-                    nextStep = {tone: "ready",
-                        text: "仅修改了储存设置，无需重新核对母版，可直接点击「保存分类区」。",
-                        actionLabel: "", actionType: ""};
-                } else {
-                    const skippedCopy = skippedSlots > 0 ? `，跳过 ${skippedSlots} 个展示位` : "";
-                    nextStep = {tone: "ready",
-                        text: `上次核对 ${goodCount} / ${draft.sliceCount} 片有效${skippedCopy}，可直接保存或继续调整。`,
+                        text: "展示物已更新，正在写入配置或可点击「保存」。",
                         actionLabel: "", actionType: ""};
                 }
             }
@@ -1766,7 +1711,10 @@
                 if (requestId !== generation || mode.value !== "scan"
                         || key !== regionKey(currentRegion())) return;
                 acceptScan(result.scan);
-                if (!confirming) activeTab = "layout";
+                if (!confirming) {
+                    activeTab = "slice";
+                    overallEditorOpen = false;
+                }
                 let nextOptions = copy(request.categoryOptions);
                 const detectedSupports = !confirming && Array.isArray(result.detectedSupportBlockIds)
                     ? result.detectedSupportBlockIds.map(id => String(id).trim()).filter(Boolean)
@@ -1814,6 +1762,9 @@
                         supportBlockAssignments: copy(currentAssignments)};
                 }
                 helpers.changed();
+                if (applied && baseline?.saved && (confirming || refreshing)) {
+                    helpers.onAutoSaveCandidate?.({immediate: true});
+                }
                 if (confirming && !result.bindings.length) {
                     failure = "所有片均未通过核对，请根据下方差异校正母版。";
                 }
@@ -1851,7 +1802,8 @@
             pendingRefreshSave = false;
             storageOnlyDirty = false;
             detectedSupportIds = [];
-            overviewMoreOpen = false;
+            issuesOpen = false;
+            overallEditorOpen = false;
             classAdvOpen = false;
             lastRefreshSummary = null;
             lastStationPreservation = null;
@@ -1868,7 +1820,8 @@
             }
             mode.value = value.setupMode || (value.scan ? "scan" : "manual");
             previousMode = mode.value;
-            activeTab = active && (value.saved || Boolean(draft)) ? "overview" : "layout";
+            activeTab = active && (value.saved || Boolean(draft)) ? "storage" : "slice";
+            overallEditorOpen = active && !value.saved && !draft;
             if (fullscreen) setFullscreen(false);
             syncSelect();
             helpers.onSessionStart?.({
@@ -1900,33 +1853,17 @@
 
         start.addEventListener("click", () => requestScan("preview"));
         rescanBtn?.addEventListener("click", () => requestScan("preview"));
-        openCanvasBtn?.addEventListener("click", () => {
-            if (!draft) return;
-            activeTab = "layout";
-            update(false);
+        overallEditToggle?.addEventListener("click", () => {
+            overallEditorOpen = !overallEditorOpen;
+            renderOverview(active && mode.value === "scan", fresh());
         });
         overviewRefreshBtn?.addEventListener("click", () => requestScan("refresh"));
         overviewViewIssuesBtn?.addEventListener("click", () => {
-            overviewMoreOpen = true;
-            update(false);
-            root.querySelector("#overview-issues-list")?.scrollIntoView?.({
-                behavior: "smooth", block: "center"
-            });
-        });
-        overviewOpenLayoutBtn?.addEventListener("click", () => {
-            activeTab = "layout";
+            issuesOpen = !issuesOpen;
             update(false);
         });
-        overviewOpenStorageBtn?.addEventListener("click", () => {
-            activeTab = "storage";
-            update(false);
-        });
-        overviewOpenClassBtn?.addEventListener("click", () => {
-            activeTab = "classification";
-            update(false);
-        });
-        overviewMoreToggle?.addEventListener("click", () => {
-            overviewMoreOpen = !overviewMoreOpen;
+        overviewIssuesClose?.addEventListener("click", () => {
+            issuesOpen = false;
             update(false);
         });
         classAdvToggle?.addEventListener("click", () => {
@@ -1934,7 +1871,7 @@
             update(false);
         });
         classOpenGroupsBtn?.addEventListener("click", () => {
-            activeTab = "layout";
+            activeTab = "slice";
             if (mode.value === "scan" && draft) expanded = true;
             update(false);
             root.querySelector("#category-bindings")?.scrollIntoView?.({
@@ -1976,7 +1913,7 @@
             helpers.writeOptions(restore.categoryOptions || manual.options);
             load(restore, "category-zone");
             mode.value = "scan";
-            activeTab = "layout";
+            activeTab = "slice";
             syncSelect();
             update(false);
             start.focus();
@@ -2003,11 +1940,12 @@
                 if (synchronizing || !active || event.target === layer) return;
                 if (event.target.closest("[data-preview-isolated='true'], [data-support-ui-only='true']")) return;
                 const inStorage = Boolean(event.target.closest("#zone-panel-storage"));
-                const inClassification = Boolean(event.target.closest("#zone-panel-classification"));
+                const inRules = Boolean(event.target.closest("#zone-panel-rules"));
                 const inDetails = Boolean(event.target.closest("#category-details"));
-                if (!inStorage && !inClassification && !inDetails) return;
+                if (!inStorage && !inRules && !inDetails) return;
                 if (mode.value !== "scan") {
                     renderOverview(false, false);
+                    helpers.onAutoSaveCandidate?.();
                     return;
                 }
                 if (inDetails) syncGroups();
@@ -2015,6 +1953,7 @@
                 if (inStorage) {
                     storageOnlyDirty = true;
                     helpers.changed();
+                    helpers.onAutoSaveCandidate?.({immediate: eventName === "change" && event.target.type !== "number"});
                     update(false);
                     return;
                 }
@@ -2049,38 +1988,46 @@
             refreshOverviewOnly: () => renderOverview(active && mode.value === "scan", fresh()),
             buildSupportQueryRequest,
             isScanningActive: () => active && mode.value === "scan" && Boolean(draft) && fresh(),
+            getSetupMode: () => mode.value,
+            toggleSetupMode: () => {
+                mode.value = mode.value === "scan" ? "manual" : "scan";
+                mode.dispatchEvent(new Event("change", {bubbles: true}));
+            },
+            refreshDiagnostics: () => diagnostics.refresh(),
             setTab: tab => {
-                if (!tab || !tabPanels[tab]) return;
-                activeTab = tab;
+                const alias = {overview: "storage", classification: "rules", layout: "slice"}[tab] || tab;
+                if (!alias || !tabPanels[alias]) return;
+                activeTab = alias;
                 update(false);
             },
             getTab: () => activeTab,
             handleNextStepAction: actionType => {
                 if (!active) return;
                 if (actionType === "layout-apply") {
-                    activeTab = "layout";
+                    activeTab = "slice";
                     update(false);
                     apply.scrollIntoView?.({behavior: "smooth", block: "center"});
                     apply.focus?.();
                 } else if (actionType === "layout-setup") {
-                    activeTab = "layout";
+                    activeTab = "slice";
+                    overallEditorOpen = true;
                     update(false);
                     start.scrollIntoView?.({behavior: "smooth", block: "center"});
                     start.focus?.();
                 } else if (actionType === "layout-canvas") {
-                    activeTab = "layout";
+                    activeTab = "slice";
                     update(false);
                     results?.scrollIntoView?.({behavior: "smooth", block: "center"});
                 }
             },
             syncTitle: () => {
                 if (fullscreenTitle) {
-                    fullscreenTitle.textContent = helpers.getTitle?.() || "母版画布";
+                    fullscreenTitle.textContent = helpers.getTitle?.() || "单片母版画布";
                 }
             },
             focusApply: () => {
                 if (!active || mode.value !== "scan" || !draft) return;
-                activeTab = "layout";
+                activeTab = "slice";
                 update(false);
                 apply.scrollIntoView?.({behavior: "smooth", block: "center"});
                 apply.focus?.();
@@ -2092,15 +2039,17 @@
                     notifyChanged();
                 } else if (active) {
                     renderOverview(mode.value === "scan", fresh());
+                    helpers.onAutoSaveCandidate?.();
                 }
             },
-            markStorageChanged: () => {
+            markStorageChanged: (immediate = true) => {
                 if (!active) return;
                 if (mode.value === "scan") {
                     if (draft) scanOptions = helpers.readOptions();
                     storageOnlyDirty = true;
                 }
                 helpers.changed();
+                helpers.onAutoSaveCandidate?.({immediate});
                 update(false);
             },
             selectedId: () => selectedId};

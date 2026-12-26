@@ -1940,17 +1940,25 @@
     elements.clearLogs.addEventListener("click", () => void clearMonitorLogs());
     if (typeof Stowling.watchSync === "function") {
         syncHandle = Stowling.watchSync({
-            domains: ["runtime", "scans"],
+            domains: ["runtime", "scans", "config"],
             busyIntervalMs: 1200,
             idleIntervalMs: 6000,
             onChange: (changed) => {
                 if (!changed) {
                     return loadRuns();
                 }
-                return loadRuns({
-                    runtime: changed.has("runtime"),
-                    scans: changed.has("scans")
-                });
+                if (changed.has("config")) {
+                    document.dispatchEvent(new CustomEvent("stowling:tasks-changed", {
+                        detail: {source: "sync"}
+                    }));
+                }
+                if (changed.has("runtime") || changed.has("scans")) {
+                    return loadRuns({
+                        runtime: changed.has("runtime"),
+                        scans: changed.has("scans")
+                    });
+                }
+                return undefined;
             },
             onError: () => {
                 elements.monitorMessage.textContent = "同步失败 · 显示上次状态";

@@ -29,6 +29,7 @@ import dev.stowling.v2.runtime.TaskRunCoordinator;
 import dev.stowling.v2.runtime.TaskRunSnapshot;
 import dev.stowling.v2.runtime.TaskSchedulerPort;
 import dev.stowling.v2.scan.CategoryScanResult;
+import java.nio.file.Path;
 import java.time.Clock;
 import java.util.List;
 import java.util.OptionalInt;
@@ -57,16 +58,22 @@ public final class StowlingModuleRuntime implements AutoCloseable, TaskScheduler
     private volatile Identifier dimension;
 
     public StowlingModuleRuntime(Minecraft minecraft) {
+        this(minecraft, null);
+    }
+
+    public StowlingModuleRuntime(Minecraft minecraft, Path configDirectory) {
         this.minecraft = minecraft;
         services = new MinecraftSchedulerServices(minecraft, warehouse);
         scheduler = new SchedulerController(services);
         categoryScanner = new CategoryLayoutController(minecraft);
-        scheduler.register(CacheRefreshTask.factory());
-        scheduler.register(AutoEatSchedulerTask.factory(minecraft, services));
         coordinator = new TaskRunCoordinator(this, () -> dimension != null, Clock.systemUTC(),
                 versions);
+        var lockStore = configDirectory == null ? null
+                : new BackpackLockStore(configDirectory.resolve("stowling-backpack-locks.json"));
         backpack = new BackpackBridge(minecraft, services.inventory(),
-                () -> !"IDLE".equals(coordinator.status()), versions);
+                () -> !"IDLE".equals(coordinator.status()), versions, lockStore);
+        scheduler.register(CacheRefreshTask.factory());
+        scheduler.register(AutoEatSchedulerTask.factory(minecraft, services, backpack));
     }
 
     public TaskRunCoordinator coordinator() {

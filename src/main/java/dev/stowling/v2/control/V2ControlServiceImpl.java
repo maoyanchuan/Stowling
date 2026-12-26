@@ -1010,6 +1010,28 @@ public final class V2ControlServiceImpl implements V2ControlService {
         return autoEatResponse(saved, id);
     }
 
+    public synchronized void disableAutoEatListeningOnFailure(UUID id) {
+        if (id == null) {
+            return;
+        }
+        V2ConfigSnapshot current = configs.read();
+        UUID listenerId = AutoEatTask.listenerId(id);
+        boolean anyEnabled = current.config().triggers().stream()
+                .anyMatch(trigger -> trigger.id().equals(listenerId) && trigger.enabled());
+        if (!anyEnabled) {
+            return;
+        }
+        AppConfig config = current.config();
+        List<TaskTriggerDefinition> triggers = config.triggers().stream()
+                .map(trigger -> trigger.id().equals(listenerId)
+                        ? trigger.withEnabled(false) : trigger)
+                .toList();
+        AppConfig updated = new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION, config.coordinates(),
+                config.tasks(), config.regions(), config.categoryZones(), triggers,
+                config.taskFolders(), config.autoClassifyTasks(), config.coordinateCatalog());
+        save(current.revision(), updated);
+    }
+
     @Override
     public synchronized AutoEatTaskListResponse deleteAutoEatTask(UUID id,
         RevisionRequest request) {

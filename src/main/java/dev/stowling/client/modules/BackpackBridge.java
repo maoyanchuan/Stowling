@@ -35,25 +35,72 @@ public final class BackpackBridge {
     private final InventoryController inventory;
     private final BooleanSupplier busy;
     private final SyncVersionTracker versions;
+    private final BackpackLockStore lockStore;
+    private Object restoredSession;
     private String lastSignature = "";
     private long revisionCounter;
     private String currentRevision = "";
 
     public BackpackBridge(Minecraft minecraft, InventoryController inventory,
-            BooleanSupplier busy, SyncVersionTracker versions) {
+            BooleanSupplier busy, SyncVersionTracker versions, BackpackLockStore lockStore) {
         this.minecraft = Objects.requireNonNull(minecraft, "minecraft");
         this.inventory = Objects.requireNonNull(inventory, "inventory");
         this.busy = Objects.requireNonNull(busy, "busy");
         this.versions = Objects.requireNonNull(versions, "versions");
+        this.lockStore = lockStore;
     }
 
     public void tick() {
+        restoreSavedLocksIfNeeded();
         String signature = computeSignature();
         if (!signature.equals(lastSignature)) {
             lastSignature = signature;
             revisionCounter++;
             currentRevision = "inv-" + revisionCounter;
             versions.changed(SyncVersionTracker.Domain.BACKPACK);
+        }
+    }
+
+    public void recordAutoLock(int slotIndex, String itemId, Set<String> actors) {
+        if (lockStore == null || minecraft.player == null) {
+            return;
+        }
+        lockStore.saveSlot(minecraft.player.getUUID().toString(), slotIndex, itemId, actors);
+    }
+
+    private void restoreSavedLocksIfNeeded() {
+        if (minecraft.level == null || minecraft.player == null) {
+            restoredSession = null;
+            return;
+        }
+        Object session = minecraft.getConnection();
+        if (session == null || session == restoredSession) {
+            return;
+        }
+        restoredSession = session;
+        if (lockStore == null) {
+            return;
+        }
+        String playerId = minecraft.player.getUUID().toString();
+        Map<Integer, BackpackLockStore.SavedLock> saved = lockStore.locksFor(playerId);
+        if (saved.isEmpty()) {
+            return;
+        }
+        for (var entry : saved.entrySet()) {
+            int index = entry.getKey();
+            if (index < 0 || index >= InventoryController.SIZE) {
+                continue;
+            }
+            InventorySlot current = inventory.slot(index);
+            if (current.isEmpty() || !entry.getValue().itemId().equals(current.itemId())) {
+                continue;
+            }
+            Set<String> actors = entry.getValue().allowedActors();
+            ItemStack live = minecraft.player.getInventory().getItem(index);
+            if (actors.isEmpty() && AutoEatFoodCatalog.edible(live)) {
+                actors = Set.of(AutoEatSchedulerTask.ACTOR);
+            }
+            inventory.lock(index, current.revision(), actors);
         }
     }
 
@@ -160,6 +207,17 @@ public final class BackpackBridge {
         }
         if (result != InventoryResult.SUCCESS) {
             throw new IllegalStateException("调整物品锁定失败：" + result);
+        }
+        if (lockStore != null) {
+            String playerId = minecraft.player.getUUID().toString();
+            if (locked) {
+                String itemId = BuiltInRegistries.ITEM.getKey(live.getItem()).toString();
+                Set<String> actors = AutoEatFoodCatalog.edible(live)
+                        ? Set.of(AutoEatSchedulerTask.ACTOR) : Set.of();
+                lockStore.saveSlot(playerId, slotIndex, itemId, actors);
+            } else {
+                lockStore.removeSlot(playerId, slotIndex);
+            }
         }
         lastSignature = computeSignature();
         revisionCounter++;

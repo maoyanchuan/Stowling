@@ -34,6 +34,8 @@ class AutoEatOptionsPersistenceTest {
         var started = service.setAutoEatListening(saved.taskId(),
                 new dev.stowling.v2.control.RevisionRequest(saved.revision()), true);
         assertTrue(started.items().getFirst().settings().enabled());
+        service.disableAutoEatListeningOnFailure(saved.taskId());
+        assertFalse(service.autoEatTasks().items().getFirst().settings().enabled());
 
         var reloaded = new V2ControlServiceImpl(new ConfigStore(file), List::of).autoEatTasks();
         assertFalse(reloaded.items().getFirst().settings().stopWhenFull());

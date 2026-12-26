@@ -278,6 +278,40 @@ class TaskRunCoordinatorTest {
         assertEquals(2, scheduler.submitted);
     }
 
+    @Test
+    void failedAutoEatDisablesListenerAndStopsRepeatingLogs() {
+        var eatId = UUID.randomUUID();
+        var eatTask = new TaskDefinition(eatId, "自动进食", TaskPriority.URGENT, false,
+                TaskFlowTemplates.scheduledEating(null, "minecraft:bread", 16, 64),
+                null, null, false, false, null, null,
+                new AutoEatOptions(false, null, 64, null, true, null, true));
+        var trigger = new TaskTriggerDefinition(UUID.randomUUID(), "自动进食",
+                TaskTriggerType.FOOD_LEVEL_AT_OR_BELOW, eatId, TaskPriority.URGENT,
+                40, 40, null, null, 16, null, null, null, null);
+        var config = new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION, List.of(),
+                List.of(eatTask), List.of(), List.of(), List.of(trigger),
+                List.of(), List.of(), dev.stowling.v2.model.CoordinateCatalog.EMPTY);
+        var disabled = new java.util.ArrayList<UUID>();
+        runs.setOnFoodTaskFailed(disabled::add);
+        runs.configure(config);
+
+        scheduler.foodLevel = OptionalInt.of(10);
+        scheduler.status = SchedulerTaskStatus.FAILED;
+        scheduler.reason = "背包中没有已锁定的目标食物（未开启自动补给），已自动关闭监听";
+        runs.tick();
+
+        assertEquals(1, scheduler.submitted);
+        assertEquals(List.of(eatId), disabled);
+        assertTrue(runs.runs().triggers().isEmpty());
+        assertEquals(TaskRunState.FAILED, runs.runs().runs().getFirst().state());
+
+        scheduler.time = scheduler.time.plusSeconds(10);
+        runs.tick();
+        scheduler.time = scheduler.time.plusSeconds(10);
+        runs.tick();
+        assertEquals(1, scheduler.submitted);
+    }
+
     private static final class FakeScheduler extends Clock implements TaskSchedulerPort {
         private Instant time = Instant.EPOCH;
         private int submitted;

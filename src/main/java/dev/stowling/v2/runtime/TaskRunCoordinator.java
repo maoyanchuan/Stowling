@@ -24,6 +24,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 
 public final class TaskRunCoordinator {
     private final TaskSchedulerPort scheduler;
@@ -38,8 +39,14 @@ public final class TaskRunCoordinator {
     private final Map<UUID, TaskDefinition> scheduled = new LinkedHashMap<>();
     private final Map<TaskTriggerDefinition, Instant> foodChecks = new LinkedHashMap<>();
     private final Map<UUID, TaskDefinition> foodTasks = new LinkedHashMap<>();
+    private final ArrayDeque<UUID> failedFoodTasks = new ArrayDeque<>();
+    private volatile Consumer<UUID> onFoodTaskFailed = ignored -> { };
     private AppConfig config = AppConfig.empty();
     private long sequence;
+
+    public void setOnFoodTaskFailed(Consumer<UUID> listener) {
+        this.onFoodTaskFailed = Objects.requireNonNull(listener, "listener");
+    }
 
     public TaskRunCoordinator(TaskSchedulerPort scheduler, BooleanSupplier inWorld,
             Clock clock, SyncVersionTracker versions) {
@@ -189,45 +196,54 @@ public final class TaskRunCoordinator {
         }
     }
 
-    public synchronized void tick() {
-        while (!commands.isEmpty()) {
-            commands.remove().run();
-        }
-        var time = now();
-        for (var entry : deadlines.entrySet()) {
-            if (!active.isEmpty()) {
-                break;
+    public void tick() {
+        List<UUID> disabledFoodTasks;
+        synchronized (this) {
+            while (!commands.isEmpty()) {
+                commands.remove().run();
             }
-            if (!entry.getValue().isAfter(time)) {
-                var trigger = entry.getKey();
-                var task = scheduled.get(trigger.targetTaskId());
-                entry.setValue(nextAt(trigger.schedule(), time));
-                start(config, task, enqueue(task, trigger.priority()));
-            }
-        }
-        if (inWorld.getAsBoolean() && !foodChecks.isEmpty()) {
-            var level = scheduler.playerFoodLevel();
-            for (var entry : foodChecks.entrySet()) {
-                if (entry.getValue().isAfter(time)) {
-                    continue;
+            var time = now();
+            for (var entry : deadlines.entrySet()) {
+                if (!active.isEmpty()) {
+                    break;
                 }
-                var trigger = entry.getKey();
-                long intervalMillis = Math.max(1, trigger.intervalTicks()) * 50L;
-                entry.setValue(time.plusMillis(intervalMillis));
-                if (level.isEmpty() || trigger.foodLevelThreshold() == null
-                        || level.getAsInt() > trigger.foodLevelThreshold()) {
-                    continue;
-                }
-                var task = foodTasks.get(trigger.targetTaskId());
-                if (task != null && state(task.id()) == null) {
+                if (!entry.getValue().isAfter(time)) {
+                    var trigger = entry.getKey();
+                    var task = scheduled.get(trigger.targetTaskId());
+                    entry.setValue(nextAt(trigger.schedule(), time));
                     start(config, task, enqueue(task, trigger.priority()));
                 }
             }
+            if (inWorld.getAsBoolean() && !foodChecks.isEmpty()) {
+                var level = scheduler.playerFoodLevel();
+                for (var entry : foodChecks.entrySet()) {
+                    if (entry.getValue().isAfter(time)) {
+                        continue;
+                    }
+                    var trigger = entry.getKey();
+                    long intervalMillis = Math.max(1, trigger.intervalTicks()) * 50L;
+                    entry.setValue(time.plusMillis(intervalMillis));
+                    if (level.isEmpty() || trigger.foodLevelThreshold() == null
+                            || level.getAsInt() > trigger.foodLevelThreshold()) {
+                        continue;
+                    }
+                    var task = foodTasks.get(trigger.targetTaskId());
+                    if (task != null && state(task.id()) == null) {
+                        start(config, task, enqueue(task, trigger.priority()));
+                    }
+                }
+            }
+            var state = scheduler.advance();
+            state.lastFinished().ifPresent(this::sync);
+            state.current().ifPresent(this::sync);
+            state.pending().forEach(this::sync);
+            disabledFoodTasks = failedFoodTasks.isEmpty()
+                    ? List.of() : new ArrayList<>(failedFoodTasks);
+            failedFoodTasks.clear();
         }
-        var state = scheduler.advance();
-        state.lastFinished().ifPresent(this::sync);
-        state.current().ifPresent(this::sync);
-        state.pending().forEach(this::sync);
+        for (UUID taskId : disabledFoodTasks) {
+            onFoodTaskFailed.accept(taskId);
+        }
     }
 
     private void sync(SchedulerTaskSnapshot snapshot) {
@@ -268,6 +284,10 @@ public final class TaskRunCoordinator {
             }
             removeCurrentStage(run.runId());
             log(run, Kind.RESULT, message);
+            if (state == TaskRunState.FAILED && foodTasks.containsKey(run.taskId())) {
+                foodChecks.keySet().removeIf(trigger -> trigger.targetTaskId().equals(run.taskId()));
+                failedFoodTasks.add(run.taskId());
+            }
         } else {
             active.put(run.runId(), run);
             if (state == TaskRunState.RUNNING) {

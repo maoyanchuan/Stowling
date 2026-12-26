@@ -77,8 +77,8 @@ public final class AutoEatSchedulerTask implements SchedulerTask {
     private int biteTicks;
 
     public AutoEatSchedulerTask(SchedulerTaskRequest request, Minecraft minecraft,
-            SchedulerServices services) {
-        this(request, new AutoEatAccess.Shared(minecraft, services), Clock.systemUTC());
+            SchedulerServices services, BackpackBridge backpack) {
+        this(request, new AutoEatAccess.Shared(minecraft, services, backpack), Clock.systemUTC());
     }
 
     AutoEatSchedulerTask(SchedulerTaskRequest request, AutoEatAccess access, Clock clock) {
@@ -94,7 +94,8 @@ public final class AutoEatSchedulerTask implements SchedulerTask {
         this.clock = Objects.requireNonNull(clock, "clock");
     }
 
-    public static SchedulerTaskFactory factory(Minecraft minecraft, SchedulerServices services) {
+    public static SchedulerTaskFactory factory(Minecraft minecraft, SchedulerServices services,
+            BackpackBridge backpack) {
         return new SchedulerTaskFactory() {
             @Override
             public String type() {
@@ -103,7 +104,7 @@ public final class AutoEatSchedulerTask implements SchedulerTask {
 
             @Override
             public SchedulerTask create(SchedulerTaskRequest request, SchedulerServices ignored) {
-                return new AutoEatSchedulerTask(request, minecraft, services);
+                return new AutoEatSchedulerTask(request, minecraft, services, backpack);
             }
         };
     }
@@ -189,12 +190,12 @@ public final class AutoEatSchedulerTask implements SchedulerTask {
         }
         if (!parameters.autoRefill()) {
             phase = Phase.DONE;
-            return TaskStep.failed("背包中没有已锁定的目标食物");
+            return TaskStep.failed("背包中没有已锁定的目标食物（未开启自动补给），已自动关闭监听");
         }
         refillTargets = buildRefillTargets();
         if (refillTargets.isEmpty()) {
             phase = Phase.DONE;
-            return TaskStep.failed("指定食物来源中暂无目标食物，请先刷新缓存或补充库存");
+            return TaskStep.failed("指定食物来源中暂无目标食物，请先刷新缓存或补充库存，已自动关闭监听");
         }
         refillIndex = 0;
         phase = Phase.REFILL_MOVE;
@@ -263,7 +264,7 @@ public final class AutoEatSchedulerTask implements SchedulerTask {
                     return TaskStep.running();
                 }
                 phase = Phase.DONE;
-                return TaskStep.failed("背包工作区已满，无法补给食物");
+                return TaskStep.failed("背包工作区已满，无法补给食物，已自动关闭监听");
             }
             pendingWithdrawSlots = freeWork;
         }
@@ -302,7 +303,7 @@ public final class AutoEatSchedulerTask implements SchedulerTask {
             return TaskStep.running();
         }
         phase = Phase.DONE;
-        return TaskStep.failed("指定食物来源中没有可取出的目标食物");
+        return TaskStep.failed("指定食物来源中没有可取出的目标食物，已自动关闭监听");
     }
 
     private int lockNewlyReceivedFood(Set<Integer> candidateSlots) {

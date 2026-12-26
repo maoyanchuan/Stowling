@@ -84,11 +84,13 @@ interface AutoEatAccess {
         private final Minecraft minecraft;
         private final SchedulerServices services;
         private final InventoryController.Access inventoryAccess;
+        private final BackpackBridge backpack;
 
-        Shared(Minecraft minecraft, SchedulerServices services) {
+        Shared(Minecraft minecraft, SchedulerServices services, BackpackBridge backpack) {
             this.minecraft = Objects.requireNonNull(minecraft, "minecraft");
             this.services = Objects.requireNonNull(services, "services");
             this.inventoryAccess = services.inventory().forActor(AutoEatSchedulerTask.ACTOR);
+            this.backpack = backpack;
         }
 
         @Override
@@ -150,12 +152,28 @@ interface AutoEatAccess {
 
         @Override
         public InventoryResult selectHotbar(int hotbar) {
-            return inventoryAccess.select(hotbar);
+            InventoryResult result = inventoryAccess.select(hotbar);
+            if (result == InventoryResult.SUCCESS) {
+                syncCarriedSlot(hotbar);
+            }
+            return result;
         }
 
         @Override
         public InventoryResult equip(int from, int hotbar) {
-            return inventoryAccess.equip(from, hotbar);
+            InventoryResult result = inventoryAccess.equip(from, hotbar);
+            if (result == InventoryResult.SUCCESS) {
+                syncCarriedSlot(hotbar);
+            }
+            return result;
+        }
+
+        private void syncCarriedSlot(int hotbar) {
+            var player = minecraft.player;
+            if (player != null && player.connection != null
+                    && hotbar >= 0 && hotbar < InventoryController.HOTBAR_SIZE) {
+                player.connection.send(new ServerboundSetCarriedItemPacket(hotbar));
+            }
         }
 
         @Override
@@ -181,11 +199,19 @@ interface AutoEatAccess {
             if (current.isEmpty()) {
                 return false;
             }
+            Set<String> actors = Set.of(AutoEatSchedulerTask.ACTOR);
             if (current.locked() && current.allowedActors().contains(AutoEatSchedulerTask.ACTOR)) {
+                if (backpack != null && current.itemId() != null) {
+                    backpack.recordAutoLock(index, current.itemId(), actors);
+                }
                 return true;
             }
-            return services.inventory().lock(index, current.revision(),
-                    Set.of(AutoEatSchedulerTask.ACTOR)) == InventoryResult.SUCCESS;
+            boolean ok = services.inventory().lock(index, current.revision(), actors)
+                    == InventoryResult.SUCCESS;
+            if (ok && backpack != null && current.itemId() != null) {
+                backpack.recordAutoLock(index, current.itemId(), actors);
+            }
+            return ok;
         }
 
         @Override
@@ -207,6 +233,7 @@ interface AutoEatAccess {
             if (minecraft.player == null || minecraft.gameMode == null) {
                 return false;
             }
+            syncCarriedSlot(minecraft.player.getInventory().getSelectedSlot());
             minecraft.gameMode.useItem(minecraft.player, InteractionHand.MAIN_HAND);
             return true;
         }

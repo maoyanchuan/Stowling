@@ -56,9 +56,10 @@ public final class StowlingRuntime implements AutoCloseable {
         var configs = configuration.configs();
         var storageSettings = configuration.storageSettings();
 
-        var modules = new StowlingModuleRuntime(minecraft);
+        var modules = new StowlingModuleRuntime(minecraft, configDirectory);
         var service = new V2ControlServiceImpl(configs, modules::inventory, storageSettings,
                 modules.coordinator(), modules::configure);
+        modules.coordinator().setOnFoodTaskFailed(service::disableAutoEatListeningOnFailure);
         service.setWarehouse(modules::warehouse);
         service.setCategoryScanner(modules::scanCategoryZone);
         service.setBackpack(modules::playerInventory, modules::setPlayerInventoryLocked);

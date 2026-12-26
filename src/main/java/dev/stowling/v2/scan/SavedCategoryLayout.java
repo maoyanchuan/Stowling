@@ -7,6 +7,8 @@ import dev.stowling.v2.model.CategoryZoneOptions;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.UUID;
+import java.util.Objects;
+import dev.stowling.v2.category.CategoryRuleRegistry;
 import java.util.stream.Stream;
 
 /** Geometry and validation for previously saved layouts. Does not observe the world. */
@@ -81,7 +83,10 @@ public final class SavedCategoryLayout {
                 || !previous.facilities().equals(requested.facilities())
                 || !previous.blocks().equals(requested.blocks())
                 || !previous.markerAnchors().equals(requested.markerAnchors())
-                || !previous.attachmentSlots().equals(requested.attachmentSlots())) {
+                || !previous.attachmentSlots().equals(requested.attachmentSlots())
+                || previous.autoStandingEnabled() != requested.autoStandingEnabled()
+                || previous.boxPlacementEnabled() != requested.boxPlacementEnabled()
+                || !Objects.equals(previous.boxPlacementPosition(), requested.boxPlacementPosition())) {
             return null;
         }
         var priorTemplates = previous.templates();
@@ -100,7 +105,8 @@ public final class SavedCategoryLayout {
                     || !prior.storageArea().equals(next.storageArea())
                     || !prior.containerOverrides().equals(next.containerOverrides())
                     || !prior.ruleId().equals(next.ruleId())
-                    || !"DIRECT_BLOCK_ID".equals(next.ruleId())) {
+                    || !("DIRECT_BLOCK_ID".equals(next.ruleId())
+                    || CategoryRuleRegistry.CONTAINER_CONTENTS.equals(next.ruleId()))) {
                 return null;
             }
             var priorEffective = prior.optionsEnabled() ? prior.categoryOptions() : previousOptions;
@@ -115,7 +121,8 @@ public final class SavedCategoryLayout {
                 previous.templateIndex(), previous.sliceCount(), templates, previous.blocks(),
                 previous.slices(), requested.canvasSize(), previous.markerAnchors(),
                 previous.attachmentSlots(), requested.unassignedStations(),
-                requested.facilities(), requested.markerRefreshMode());
+                requested.facilities(), requested.markerRefreshMode(), requested.autoStandingEnabled(),
+                requested.playerReach(), requested.boxPlacementEnabled(), requested.boxPlacementPosition());
         return new CategoryScanResult(updatedScan, savedBindings(updatedScan));
     }
 
@@ -127,7 +134,9 @@ public final class SavedCategoryLayout {
     ) {
         String prevMode = previous == null ? "marker" : previous.recognitionMode();
         String nextMode = next == null ? "marker" : next.recognitionMode();
-        if (!"marker".equals(prevMode) || !"marker".equals(nextMode)) return false;
+        if (!("marker".equals(prevMode) || "container-item".equals(prevMode))
+                || !("marker".equals(nextMode) || "container-item".equals(nextMode))
+                || !prevMode.equals(nextMode)) return false;
         if (!previousIgnored.equals(nextIgnored)) return false;
         var prevExcluded = previous == null ? List.<BlockPosition>of()
                 : previous.excludedMarkerPositions();
@@ -229,10 +238,20 @@ public final class SavedCategoryLayout {
                         .filter(override -> storage.contains(override.storagePosition())).toList(),
                 template.standingArea() == null ? null
                         : shift(template.standingArea(), scan.axis(), delta),
-                template.storagePolicy().shift(scan.axis().equals("X") ? delta : 0,
-                        scan.axis().equals("Z") ? delta : 0),
-                false, template.name(), template.optionsEnabled(), template.categoryOptions(),
-                plan);
+                packingPolicy(template.storagePolicy(), scan, delta), false, template.name(),
+                template.optionsEnabled(), template.categoryOptions(), plan);
+    }
+
+    private static dev.stowling.v2.model.StoragePolicy packingPolicy(
+            dev.stowling.v2.model.StoragePolicy source, CategoryScanDefinition scan, int delta) {
+        AreaBounds packing = null;
+        if (scan.boxPlacementEnabled() && scan.boxPlacementPosition() != null) {
+            var position = shift(scan.boxPlacementPosition(), scan.axis(), delta);
+            packing = point(position);
+        }
+        return new dev.stowling.v2.model.StoragePolicy(source.mode(), source.loosePercent(),
+                source.allowPartialBoxes(), packing, source.refillLoose(), source.looseSlots(),
+                source.partialBoxDestinationRef(), source.refillLooseFullBoxes(), source.arrangement());
     }
 
     static AreaBounds shift(AreaBounds bounds, String axis, int delta) {

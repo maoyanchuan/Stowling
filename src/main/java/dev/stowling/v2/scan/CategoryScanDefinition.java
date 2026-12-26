@@ -1,14 +1,14 @@
 package dev.stowling.v2.scan;
 
+import dev.stowling.domain.BlockPosition;
 import dev.stowling.v2.model.AreaBounds;
 import dev.stowling.v2.model.CategoryBindingDefinition;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
-import java.util.Map;
 import java.util.UUID;
-import dev.stowling.domain.BlockPosition;
 
 /** Separate from legacy expansion: templates never occupy slots in the effective binding list. */
 public record CategoryScanDefinition(AreaBounds area, String dimension, String axis, int step,
@@ -16,14 +16,27 @@ public record CategoryScanDefinition(AreaBounds area, String dimension, String a
         List<CategoryScanBlock> blocks, List<CategoryScanSlice> slices, CanvasSize canvasSize,
         Map<UUID, List<BlockPosition>> markerAnchors, Map<UUID, BlockPosition> attachmentSlots,
         List<UnassignedStation> unassignedStations, List<Facility> facilities,
-        String markerRefreshMode) {
+        String markerRefreshMode, boolean autoStandingEnabled, Double playerReach,
+        boolean boxPlacementEnabled, BlockPosition boxPlacementPosition) {
     public CategoryScanDefinition(AreaBounds area, String dimension, String axis, int step,
             int templateIndex, int sliceCount, List<CategoryBindingDefinition> templates,
             List<CategoryScanBlock> blocks, List<CategoryScanSlice> slices, CanvasSize canvasSize,
             Map<UUID, List<BlockPosition>> markerAnchors, Map<UUID, BlockPosition> attachmentSlots,
             List<UnassignedStation> unassignedStations, List<Facility> facilities) {
         this(area, dimension, axis, step, templateIndex, sliceCount, templates, blocks, slices,
-                canvasSize, markerAnchors, attachmentSlots, unassignedStations, facilities, MANUAL);
+                canvasSize, markerAnchors, attachmentSlots, unassignedStations, facilities, MANUAL,
+                false, null, false, null);
+    }
+
+    public CategoryScanDefinition(AreaBounds area, String dimension, String axis, int step,
+            int templateIndex, int sliceCount, List<CategoryBindingDefinition> templates,
+            List<CategoryScanBlock> blocks, List<CategoryScanSlice> slices, CanvasSize canvasSize,
+            Map<UUID, List<BlockPosition>> markerAnchors, Map<UUID, BlockPosition> attachmentSlots,
+            List<UnassignedStation> unassignedStations, List<Facility> facilities,
+            String markerRefreshMode) {
+        this(area, dimension, axis, step, templateIndex, sliceCount, templates, blocks, slices,
+                canvasSize, markerAnchors, attachmentSlots, unassignedStations, facilities,
+                markerRefreshMode, false, null, false, null);
     }
 
     public record Facility(BlockPosition position, List<String> blockIds, boolean required) {
@@ -83,6 +96,9 @@ public record CategoryScanDefinition(AreaBounds area, String dimension, String a
 
     public CategoryScanDefinition {
         markerRefreshMode = markerRefreshMode == null ? MANUAL : markerRefreshMode;
+        if (playerReach != null && (!Double.isFinite(playerReach) || playerReach <= 0.0)) {
+            throw new IllegalArgumentException("playerReach must be a finite positive number");
+        }
         validateArea(area);
         Objects.requireNonNull(dimension, "dimension");
         if (dimension.isBlank() || !Set.of("X", "Z").contains(axis) || step < 1) {
@@ -90,7 +106,7 @@ public record CategoryScanDefinition(AreaBounds area, String dimension, String a
         }
         int length = axis.equals("X") ? area.maxX() - area.minX() + 1
                 : area.maxZ() - area.minZ() + 1;
-        if (sliceCount < 2 || sliceCount > 256 || sliceCount != (length + step - 1) / step
+        if (sliceCount < 1 || sliceCount > 256 || sliceCount != (length + step - 1) / step
                 || templateIndex < 0 || templateIndex >= sliceCount) {
             throw new IllegalArgumentException("扫描片数或母版位置无效");
         }
@@ -222,6 +238,7 @@ public record CategoryScanDefinition(AreaBounds area, String dimension, String a
         }
         return new CategoryScanDefinition(area, dimension, axis, step, templateIndex, sliceCount,
                 values, blocks, List.of(), canvasSize, anchors, slots, unassignedStations, facilities,
-                markerRefreshMode);
+                markerRefreshMode, autoStandingEnabled, playerReach, boxPlacementEnabled,
+                boxPlacementPosition);
     }
 }

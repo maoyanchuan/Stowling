@@ -21,7 +21,22 @@ public final class CategoryScanJson {
         allowed.add("attachmentSlots");
         allowed.add("unassignedStations");
         allowed.add("markerRefreshMode");
+        allowed.add("autoStandingEnabled");
+        allowed.add("playerReach");
+        allowed.add("boxPlacementEnabled");
+        allowed.add("boxPlacementPosition");
         var scan = CategoryOptionsJson.object(value, allowed);
+        CategoryOptionsJson.primitive(scan.get("autoStandingEnabled"), "boolean");
+        CategoryOptionsJson.primitive(scan.get("boxPlacementEnabled"), "boolean");
+        if (present(scan.get("playerReach"))) {
+            if (!scan.get("playerReach").isJsonPrimitive()
+                    || !scan.get("playerReach").getAsJsonPrimitive().isNumber()
+                    || !Double.isFinite(scan.get("playerReach").getAsDouble())
+                    || scan.get("playerReach").getAsDouble() <= 0.0) {
+                throw new V2ValidationException("playerReach must be a finite positive number");
+            }
+        }
+        CategoryOptionsJson.position(scan.get("boxPlacementPosition"), false);
         var mode = scan.get("markerRefreshMode");
         CategoryOptionsJson.primitive(mode, "string");
         if (present(mode) && !Set.of(CategoryScanDefinition.MANUAL, CategoryScanDefinition.BEFORE_TASK)

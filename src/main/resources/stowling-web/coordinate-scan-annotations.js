@@ -29,9 +29,10 @@
      * @param {(point: object) => object} worldPoint
      * @param {Function} recommend @param {Function} applyRecommendations @param {Function} showPlane
      * @param {Function} toRegion
+     * @param {object} [boxAccess]
      * @returns {object} */
     function create(root, read, write, readUnassigned, validStations, worldPoint,
-            recommend, applyRecommendations, showPlane, toRegion) {
+            recommend, applyRecommendations, showPlane, toRegion, boxAccess = null) {
         const figure = root.querySelector(".classic-slice");
         const svg = figure.querySelector(".classic-board svg");
         const palette = figure.querySelector(".classic-palette");
@@ -162,8 +163,8 @@
             for (const [i, group] of groups.entries()) {
                 const highlight = mode === "stations"
                     ? selected?.ids.has(group.id) && (!focusedGroup || focusedGroup === group.id)
-                    : group.id === groupId;
-                if (!highlight && (mode === "stations" || !showOthers)) continue;
+                    : mode === "box" ? false : group.id === groupId;
+                if (!highlight && (mode === "stations" || mode === "box" || !showOthers)) continue;
                 const point = mode !== "stations" ? null
                     : group.standingPlan?.points?.find(p => pointKey(p) === stationKey);
                 for (const kind of ["marker", "storage"]) {
@@ -173,8 +174,27 @@
                     drawBox(group, kind, area, highlight, mode === "stations" ? i + 1 : 0);
                 }
             }
-            if (mode !== "stations") return;
             const base = origin();
+            const boxState = boxAccess?.get?.();
+            if (boxState?.enabled && boxState.position) {
+                const vp = worldPoint(boxState.position);
+                if (vp.x === base.x && Number.isInteger(vp.y) && Number.isInteger(vp.z)) {
+                    const bx = (vp.z - base.z) * unit;
+                    const by = (base.y - vp.y) * unit;
+                    const cls = "box-placement-marker"
+                        + (mode === "box" ? " is-active" : "")
+                        + (boxState.warning ? " is-warning" : "");
+                    const bg = svgNode("g", {class: cls, "data-box-marker": "true",
+                        transform: `translate(${bx} ${by})`});
+                    bg.append(svgNode("rect", {x: 2, y: 2, width: unit - 4, height: unit - 4, rx: 5}));
+                    const text = svgNode("text", {x: unit / 2, y: unit / 2 + 4,
+                        "text-anchor": "middle", "pointer-events": "none"});
+                    text.textContent = "盒";
+                    bg.append(text);
+                    shapes.append(bg);
+                }
+            }
+            if (mode !== "stations") return;
             let stationNumber = 0;
             for (const [key, station] of points) {
                 stationNumber++;
@@ -223,6 +243,10 @@
             figure.append(status);
             if (mode === "stations") {
                 renderStations(groups, points);
+            } else if (mode === "box") {
+                figure.dataset.hasStation = "false";
+                if (inspector) inspector.hidden = true;
+                renderBoxEditor();
             } else {
                 figure.dataset.hasStation = "false";
                 if (inspector) inspector.hidden = true;
@@ -651,6 +675,100 @@
                 : points.size ? "点图上的站位编号，查看它关联的绑定区。" : "点击添加站位，再在图中选择脚下方块。";
         }
 
+        /** @returns {void} */
+        function renderBoxEditor() {
+            const state = boxAccess?.get?.() || {enabled: false, position: null, warning: ""};
+            const wrap = html("div");
+            wrap.className = "box-editor-panel";
+            wrap.append(html("strong", "指定放盒坐标（随单片平移）"));
+            const note = html("p", state.enabled
+                ? "在右侧画布直接点击格子可修改放盒点，也可手动输入坐标或重新自动推荐。"
+                : "当前未开启指定放盒坐标（默认关闭）。开启后会自动推荐一个安全位置，并随单片平移。");
+            note.className = "settings-description";
+            wrap.append(note);
+            if (!state.enabled) {
+                const enableBtn = button("开启指定放盒坐标", () => {
+                    boxAccess?.toggle?.(true);
+                });
+                enableBtn.dataset.focusKey = "box-enable";
+                wrap.append(enableBtn);
+                side.append(wrap);
+                status.textContent = "指定放盒坐标默认关闭；开启后会在画布中显示并支持修改。";
+                return;
+            }
+            if (state.warning) {
+                const warn = html("p", state.warning);
+                warn.className = "station-edge-note";
+                wrap.append(warn);
+            }
+            const pos = state.position;
+            const fields = html("div");
+            fields.className = "box-coord-inputs";
+            const inputs = {};
+            for (const axis of ["x", "y", "z"]) {
+                const label = html("label", axis.toUpperCase());
+                const input = document.createElement("input");
+                input.type = "number";
+                input.step = "1";
+                input.disabled = locked;
+                input.value = pos && Number.isInteger(pos[axis]) ? String(pos[axis]) : "";
+                input.setAttribute("aria-label", `放盒坐标 ${axis.toUpperCase()}`);
+                input.addEventListener("change", () => {
+                    const next = {
+                        x: Number(inputs.x.value),
+                        y: Number(inputs.y.value),
+                        z: Number(inputs.z.value)
+                    };
+                    if (["x", "y", "z"].every(k => Number.isInteger(next[k]) && inputs[k].value.trim() !== "")) {
+                        boxAccess?.set?.(next);
+                    }
+                });
+                inputs[axis] = input;
+                label.append(input);
+                fields.append(label);
+            }
+            wrap.append(fields);
+            if (pos) {
+                const vp = worldPoint(pos);
+                const base = origin();
+                if (vp.x !== base.x) {
+                    const jump = button("跳转到放盒所在切面", () => showPlane(pos));
+                    jump.dataset.focusKey = "box-jump";
+                    wrap.append(jump);
+                } else {
+                    const steps = html("div");
+                    steps.className = "station-steps";
+                    for (const [labelText, arrow, dy, dz] of [
+                        ["上移一格", "↑", 1, 0], ["下移一格", "↓", -1, 0],
+                        ["左移一格", "←", 0, -1], ["右移一格", "→", 0, 1]
+                    ]) {
+                        const nextView = {...vp, y: vp.y + dy, z: vp.z + dz};
+                        const step = button(arrow, () => boxAccess?.set?.(worldPoint(nextView)));
+                        step.className = "station-step-btn";
+                        step.setAttribute("aria-label", labelText);
+                        step.title = labelText;
+                        step.dataset.focusKey = "box-" + labelText;
+                        step.disabled = locked;
+                        steps.append(step);
+                    }
+                    wrap.append(steps);
+                }
+            }
+            const actions = html("div");
+            actions.className = "box-editor-actions";
+            const recommendBtn = button("自动推荐安全点", () => boxAccess?.recommend?.());
+            recommendBtn.dataset.focusKey = "box-recommend";
+            const disableBtn = button("关闭指定放盒", () => boxAccess?.toggle?.(false));
+            disableBtn.className = "danger";
+            disableBtn.dataset.focusKey = "box-disable";
+            actions.append(recommendBtn, disableBtn);
+            wrap.append(actions);
+            side.append(wrap);
+            status.textContent = pos
+                ? `当前放盒点 ${coordinates(pos)} · 直接点击画布任意格即可移动放盒位置。`
+                : "点击画布任意格手动放置，或点左侧「自动推荐安全点」。";
+        }
+
         /** @param {object} a @param {object} b @returns {boolean} */
         function samePosition(a, b) {
             return a.x === b.x && a.y === b.y && a.z === b.z;
@@ -725,6 +843,12 @@
                 else if (key) { focusedGroup = ""; stationKey = key; refresh(); }
                 return;
             }
+            if (mode === "box") {
+                if (inside(pos)) {
+                    boxAccess?.set?.(worldPoint(pos));
+                }
+                return;
+            }
             const hit = event.target.closest("[data-group]");
             if (hit && (hit.dataset.group !== groupId || hit.dataset.area !== tool)) {
                 groupId = hit.dataset.group;
@@ -742,7 +866,7 @@
             draw(read());
         });
         layer.addEventListener("pointermove", event => {
-            if (mode === "stations" && placing && !locked) {
+            if (((mode === "stations" && placing) || mode === "box") && !locked) {
                 const pos = location(event);
                 const base = origin();
                 target.setAttribute("x", (pos.z - base.z) * unit);
@@ -832,6 +956,9 @@
                 placing = false;
                 if (mode === "stations" && region && !stationKey) {
                     stationKey = stations(read()).keys().next().value || "";
+                }
+                if (mode === "box" && boxAccess && !boxAccess.get?.()?.enabled) {
+                    boxAccess.toggle?.(true);
                 }
                 syncMode();
             });

@@ -45,6 +45,15 @@
         const details = root.querySelector("#category-details");
         const configuration = root.querySelector("#category-configuration");
         const layer = root.querySelector("#category-scan-layer");
+        const layerPrev = root.querySelector("#category-scan-layer-prev");
+        const layerNext = root.querySelector("#category-scan-layer-next");
+        const layerMeta = root.querySelector("#category-scan-layer-meta");
+        const scanOptionsBar = root.querySelector("#category-scan-options-bar");
+        const autoStandingToggle = root.querySelector("#category-scan-auto-standing");
+        const boxPlacementToggle = root.querySelector("#category-scan-box-placement");
+        const reachPill = root.querySelector("#category-scan-reach-pill");
+        const boxPill = root.querySelector("#category-scan-box-pill");
+        const boxWarningEl = root.querySelector("#category-scan-box-warning");
         const results = root.querySelector("#category-scan-results");
         const scanStorage = root.querySelector("#category-scan-storage");
         const tabsBar = root.querySelector("#category-workspace-tabs");
@@ -171,6 +180,9 @@
         let pendingRefreshSave = false;
         let lastRefreshSummary = null;
         let lastStationPreservation = null;
+        let autoStandingEnabled = false;
+        let boxPlacementEnabled = false;
+        let boxPlacementWarning = "";
         let activeTab = "storage";
         let issuesOpen = false;
         let overallEditorOpen = false;
@@ -200,7 +212,31 @@
         () => helpers.validStations(), viewPoint, stationRecommendations, applyStations, point => {
             plane = viewPoint(point).x;
             update(false);
-        }, region);
+        }, region, {
+            get: () => ({
+                enabled: boxPlacementEnabled,
+                position: draft?.boxPlacementPosition ? copy(draft.boxPlacementPosition) : null,
+                warning: boxPlacementWarning
+            }),
+            set: position => {
+                if (!draft) return;
+                boxPlacementEnabled = true;
+                draft.boxPlacementEnabled = true;
+                draft.boxPlacementPosition = {x: position.x, y: position.y, z: position.z};
+                boxPlacementWarning = "";
+                plane = viewPoint(position).x;
+                notifyChanged();
+            },
+            toggle: next => setBoxPlacementEnabled(Boolean(next)),
+            recommend: () => {
+                if (!draft || pending) return;
+                boxPlacementEnabled = true;
+                draft.boxPlacementEnabled = true;
+                draft.boxPlacementPosition = null;
+                boxPlacementWarning = "";
+                void requestScan("confirm");
+            }
+        });
         const syncSelect = helpers.bindMode(modeRow, () => {
             generation++;
             pending = false;
@@ -422,12 +458,40 @@
             return true;
         }
 
+        function effectiveReach() {
+            const raw = draft?.playerReach;
+            return typeof raw === "number" && Number.isFinite(raw) && raw > 0 ? raw : 4.5;
+        }
+
+        function setBoxPlacementEnabled(next) {
+            boxPlacementEnabled = Boolean(next);
+            if (boxPlacementToggle) boxPlacementToggle.checked = boxPlacementEnabled;
+            if (!draft) {
+                boxPlacementWarning = "";
+                update(false);
+                return;
+            }
+            draft.boxPlacementEnabled = boxPlacementEnabled;
+            if (!boxPlacementEnabled) {
+                draft.boxPlacementPosition = null;
+                boxPlacementWarning = "";
+                notifyChanged();
+                return;
+            }
+            if (!draft.boxPlacementPosition && fresh() && !pending) {
+                void requestScan("confirm");
+                return;
+            }
+            notifyChanged();
+        }
+
         function halfCost(eye, p, solidOccupied) {
+            const reach = effectiveReach();
             const origin = [p.x, p.y, p.z];
             const closest = eye.map((v, i) => Math.max(origin[i], Math.min(origin[i] + 1, v)));
             const distance = hit => hit.reduce((sum, v, i) => sum + (v - eye[i]) ** 2, 0);
             const nearest = distance(closest);
-            if (nearest > 4.5 ** 2) return Infinity;
+            if (nearest > reach ** 2) return Infinity;
             const lo = origin.map(n => n + 0.001);
             const hi = origin.map(n => n + 0.999);
             const inner = eye.map((v, i) => Math.max(lo[i], Math.min(hi[i], v)));
@@ -442,7 +506,7 @@
                     hit[u] = lo[u] + a * (hi[u] - lo[u]);
                     hit[v] = lo[v] + b * (hi[v] - lo[v]);
                     const cost = distance(hit);
-                    if (cost <= 4.5 ** 2 && cost < best && clearRay(eye, hit, solidOccupied)) best = cost;
+                    if (cost <= reach ** 2 && cost < best && clearRay(eye, hit, solidOccupied)) best = cost;
                 }
             }
             return best;
@@ -471,13 +535,16 @@
         }
 
         function evaluateFloor(block, surfaceRank, targets, solidOccupied, bounds) {
+            const reach = effectiveReach();
+            const centerLimit = Math.max(2.5, reach - 0.15);
+            const cornerLimit = Math.max(2.5, reach - 0.05);
             const costAt = (x, z) => reachFrom(block, x, z, targets, solidOccupied, bounds);
             const centerCost = costAt(0.5, 0.5);
-            if (centerCost > 4.35 ** 2) return null;
+            if (centerCost > centerLimit ** 2) return null;
             let worstCost = centerCost;
             for (const [dx, dz] of [[0.35, 0.35], [0.65, 0.35], [0.35, 0.65], [0.65, 0.65]]) {
                 const cost = costAt(dx, dz);
-                if (cost > 4.45 ** 2) return null;
+                if (cost > cornerLimit ** 2) return null;
                 worstCost = Math.max(worstCost, cost);
             }
             return {tier: surfaceRank === 2 ? 1 : 0, surfaceRank, cost: worstCost,
@@ -756,29 +823,62 @@
                 chip.textContent = `设施（${facility.required ? "必需" : "可选"}）${ids}`;
                 inspectorGroups.append(chip);
             }
+            if (boxPlacementEnabled && draft?.boxPlacementPosition
+                    && pointKey(draft.boxPlacementPosition) === pointKey(world)) {
+                const chip = document.createElement("span");
+                chip.className = "inspector-chip is-box";
+                chip.textContent = "放盒坐标（随单片平移）";
+                inspectorGroups.append(chip);
+            }
         }
 
         /** @param {object|null} viewed @returns {void} */
         function renderBlocksOverlay(viewed) {
-            canvas.setOverlay(showBlocksOverlay && viewed ? (overlayLayer, unit) => {
+            const hasBox = Boolean(viewed && boxPlacementEnabled && draft?.boxPlacementPosition);
+            canvas.setOverlay((showBlocksOverlay || hasBox) && viewed ? (overlayLayer, unit) => {
                 const base = {
                     x: Math.min(viewed.first.x, viewed.second.x),
                     y: Math.max(viewed.first.y, viewed.second.y),
                     z: Math.min(viewed.first.z, viewed.second.z)
                 };
-                for (const group of groups) {
-                    const vg = viewGroup(group);
-                    for (const [kind, box] of [["storage", vg.storageRegion], ["marker", vg.markerRegion]]) {
-                        if (!box) continue;
-                        if (base.x < Math.min(box.first.x, box.second.x)
-                                || base.x > Math.max(box.first.x, box.second.x)) continue;
+                if (showBlocksOverlay) {
+                    for (const group of groups) {
+                        const vg = viewGroup(group);
+                        for (const [kind, box] of [["storage", vg.storageRegion], ["marker", vg.markerRegion]]) {
+                            if (!box) continue;
+                            if (base.x < Math.min(box.first.x, box.second.x)
+                                    || base.x > Math.max(box.first.x, box.second.x)) continue;
+                            const rect = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+                            rect.setAttribute("class", `blocks-overlay-box is-${kind}`);
+                            rect.setAttribute("x", String((Math.min(box.first.z, box.second.z) - base.z) * unit + 1));
+                            rect.setAttribute("y", String((base.y - Math.max(box.first.y, box.second.y)) * unit + 1));
+                            rect.setAttribute("width", String((Math.abs(box.second.z - box.first.z) + 1) * unit - 2));
+                            rect.setAttribute("height", String((Math.abs(box.second.y - box.first.y) + 1) * unit - 2));
+                            overlayLayer.append(rect);
+                        }
+                    }
+                }
+                if (hasBox) {
+                    const vp = viewPoint(draft.boxPlacementPosition);
+                    if (vp.x === base.x) {
+                        const gx = (vp.z - base.z) * unit;
+                        const gy = (base.y - vp.y) * unit;
+                        const g = document.createElementNS("http://www.w3.org/2000/svg", "g");
+                        g.setAttribute("class", "box-placement-marker" + (boxPlacementWarning ? " is-warning" : ""));
+                        g.setAttribute("transform", `translate(${gx} ${gy})`);
                         const rect = document.createElementNS("http://www.w3.org/2000/svg", "rect");
-                        rect.setAttribute("class", `blocks-overlay-box is-${kind}`);
-                        rect.setAttribute("x", String((Math.min(box.first.z, box.second.z) - base.z) * unit + 1));
-                        rect.setAttribute("y", String((base.y - Math.max(box.first.y, box.second.y)) * unit + 1));
-                        rect.setAttribute("width", String((Math.abs(box.second.z - box.first.z) + 1) * unit - 2));
-                        rect.setAttribute("height", String((Math.abs(box.second.y - box.first.y) + 1) * unit - 2));
-                        overlayLayer.append(rect);
+                        rect.setAttribute("x", "2");
+                        rect.setAttribute("y", "2");
+                        rect.setAttribute("width", String(unit - 4));
+                        rect.setAttribute("height", String(unit - 4));
+                        rect.setAttribute("rx", "5");
+                        const text = document.createElementNS("http://www.w3.org/2000/svg", "text");
+                        text.setAttribute("x", String(unit / 2));
+                        text.setAttribute("y", String(unit / 2 + 4));
+                        text.setAttribute("text-anchor", "middle");
+                        text.textContent = "盒";
+                        g.append(rect, text);
+                        overlayLayer.append(g);
                     }
                 }
             } : null);
@@ -794,7 +894,12 @@
             const scanCopy = {...copy(draft), blocks: [...blocks.values()], canvasSize: size,
                 markerAnchors: displayMaps.markerAnchors,
                 markerRefreshMode: draft.markerRefreshMode === "before-task"
-                    ? "before-task" : "manual"};
+                    ? "before-task" : "manual",
+                autoStandingEnabled: Boolean(autoStandingEnabled),
+                playerReach: typeof draft.playerReach === "number" ? draft.playerReach : null,
+                boxPlacementEnabled: Boolean(boxPlacementEnabled),
+                boxPlacementPosition: boxPlacementEnabled && draft.boxPlacementPosition
+                    ? copy(draft.boxPlacementPosition) : null};
             delete scanCopy.refreshMarkersWithTemplate;
             delete scanCopy.preserveStationsOnRescan;
             if (draft.attachmentSlots) scanCopy.attachmentSlots = displayMaps.attachmentSlots;
@@ -804,7 +909,9 @@
                 categoryOptions: helpers.readOptions()};
             const payload = Model.payload(value);
             return {area: payload.overallArea, scan: payload.scan,
-                categoryOptions: payload.categoryOptions};
+                categoryOptions: payload.categoryOptions,
+                autoStandingEnabled: Boolean(autoStandingEnabled),
+                boxPlacementEnabled: Boolean(boxPlacementEnabled)};
         }
 
         /** @returns {object} */
@@ -868,8 +975,8 @@
             mountGlobalSections();
             const manualCard = root.querySelector("#classification-manual-mode-card");
             if (manualCard) {
-                manualCard.hidden = scanning;
-                manualCard.inert = scanning;
+                manualCard.hidden = false;
+                manualCard.inert = false;
             }
             if (scanStorage) {
                 scanStorage.hidden = false;
@@ -1209,6 +1316,10 @@
                 markerAnchors: displayMaps.markerAnchors,
                 attachmentSlots: draft.attachmentSlots ? displayMaps.attachmentSlots : null,
                 facilities: draft.facilities || [],
+                autoStandingEnabled: Boolean(autoStandingEnabled),
+                boxPlacementEnabled: Boolean(boxPlacementEnabled),
+                boxPlacementPosition: boxPlacementEnabled && draft.boxPlacementPosition
+                    ? draft.boxPlacementPosition : null,
                 supportBlockAssignments: normalizedSupportAssignments
             });
         }
@@ -1291,6 +1402,40 @@
                 }
             }
             if (overallCard) overallCard.hidden = false;
+            if (scanOptionsBar) scanOptionsBar.hidden = !scanning;
+            if (autoStandingToggle) {
+                autoStandingToggle.checked = autoStandingEnabled;
+                autoStandingToggle.disabled = pending;
+            }
+            if (boxPlacementToggle) {
+                boxPlacementToggle.checked = boxPlacementEnabled;
+                boxPlacementToggle.disabled = pending;
+            }
+            if (reachPill) {
+                const reachVal = draft?.playerReach;
+                if (typeof reachVal === "number" && Number.isFinite(reachVal) && reachVal > 0) {
+                    reachPill.hidden = false;
+                    reachPill.textContent = `手长 ${Number(reachVal.toFixed(2))} 格`;
+                } else {
+                    reachPill.hidden = true;
+                    reachPill.textContent = "";
+                }
+            }
+            if (boxPill) {
+                const bp = boxPlacementEnabled ? draft?.boxPlacementPosition : null;
+                if (bp) {
+                    boxPill.hidden = false;
+                    boxPill.textContent = `${bp.x}, ${bp.y}, ${bp.z}`;
+                } else {
+                    boxPill.hidden = true;
+                    boxPill.textContent = "";
+                }
+            }
+            if (boxWarningEl) {
+                const showWarn = scanning && boxPlacementEnabled && Boolean(boxPlacementWarning);
+                boxWarningEl.hidden = !showWarn;
+                boxWarningEl.textContent = showWarn ? boxPlacementWarning : "";
+            }
             if (canvasStage) canvasStage.hidden = !scanning || !draft;
             if (rulesPanel) rulesPanel.hidden = false;
             syncStoragePlacement(scanning);
@@ -1333,10 +1478,19 @@
             const viewed = bounds ? viewRegion(bounds) : null;
             root.dataset.scanAxis = draft?.axis || "X";
             if (viewed) {
-                layer.min = String(viewed.first.x);
-                layer.max = String(viewed.second.x);
-                plane = Math.max(viewed.first.x, Math.min(viewed.second.x, plane));
+                const minLayer = viewed.first.x;
+                const maxLayer = viewed.second.x;
+                layer.min = String(minLayer);
+                layer.max = String(maxLayer);
+                plane = Math.max(minLayer, Math.min(maxLayer, plane));
                 layer.value = String(plane);
+                if (layerPrev) layerPrev.disabled = pending || !valid || plane <= minLayer;
+                if (layerNext) layerNext.disabled = pending || !valid || plane >= maxLayer;
+                if (layerMeta) {
+                    const totalLayers = maxLayer - minLayer + 1;
+                    layerMeta.textContent = totalLayers > 1
+                        ? `第 ${plane - minLayer + 1} / ${totalLayers} 层` : "";
+                }
                 viewed.first.x = viewed.second.x = plane;
             }
             layer.closest("label").hidden = !scanning || !viewed
@@ -1625,6 +1779,8 @@
         /** @param {object} scan @returns {void} */
         function acceptScan(scan) {
             draft = copy(scan);
+            autoStandingEnabled = Boolean(scan.autoStandingEnabled);
+            boxPlacementEnabled = Boolean(scan.boxPlacementEnabled);
             groups = Model.scanBindings(scan);
             blocks = new Map(scan.blocks.map((block, index) => ["block-" + index, copy(block)]));
             scanOrigins = new Map(scan.blocks.map((block, index) =>
@@ -1682,13 +1838,17 @@
                     request = {area: {firstX: value.first.x, firstY: value.first.y,
                         firstZ: value.first.z, secondX: value.second.x,
                         secondY: value.second.y, secondZ: value.second.z},
-                    categoryOptions: {...helpers.readOptions(), recognitionMode: "marker"}};
+                    categoryOptions: {...helpers.readOptions()},
+                    autoStandingEnabled: Boolean(autoStandingEnabled),
+                    boxPlacementEnabled: Boolean(boxPlacementEnabled)};
                     delete request.categoryOptions.expansionDirection;
                     delete request.categoryOptions.expansionStep;
                     if (draft) {
                         request.previousScan = previousScanPayload();
                     }
                 }
+                request.autoStandingEnabled = Boolean(autoStandingEnabled);
+                request.boxPlacementEnabled = Boolean(boxPlacementEnabled);
                 request.supportBlockAssignments = draftAssignments;
                 if (extraSupportBlockIds.length) {
                     request.supportBlockIds = extraSupportBlockIds;
@@ -1711,11 +1871,16 @@
                 if (requestId !== generation || mode.value !== "scan"
                         || key !== regionKey(currentRegion())) return;
                 acceptScan(result.scan);
+                boxPlacementWarning = String(result.boxPlacementWarning || "");
                 if (!confirming) {
                     activeTab = "slice";
                     overallEditorOpen = false;
                 }
                 let nextOptions = copy(request.categoryOptions);
+                if (Array.isArray(result.scan?.templates) && result.scan.templates.length
+                        && result.scan.templates.every(t => t.ruleId === "MARKER_CONTAINER_CONTENTS")) {
+                    nextOptions.recognitionMode = "container-item";
+                }
                 const detectedSupports = !confirming && Array.isArray(result.detectedSupportBlockIds)
                     ? result.detectedSupportBlockIds.map(id => String(id).trim()).filter(Boolean)
                     : [];
@@ -1807,6 +1972,9 @@
             classAdvOpen = false;
             lastRefreshSummary = null;
             lastStationPreservation = null;
+            autoStandingEnabled = false;
+            boxPlacementEnabled = false;
+            boxPlacementWarning = "";
             inspectCell(null);
             if (active && value.scan) {
                 acceptScan(value.scan);
@@ -1934,6 +2102,34 @@
             plane = Number(layer.value);
             canvas.reset();
             update(false);
+        });
+        layerPrev?.addEventListener("click", () => {
+            if (!draft) return;
+            plane = Math.max(Number(layer.min), plane - 1);
+            canvas.reset();
+            update(false);
+        });
+        layerNext?.addEventListener("click", () => {
+            if (!draft) return;
+            plane = Math.min(Number(layer.max), plane + 1);
+            canvas.reset();
+            update(false);
+        });
+        autoStandingToggle?.addEventListener("change", () => {
+            autoStandingEnabled = autoStandingToggle.checked;
+            if (draft) {
+                draft.autoStandingEnabled = autoStandingEnabled;
+                if (autoStandingEnabled && groups.every(g => !(g.standingPlan?.points?.length))) {
+                    stationRecommendations(false);
+                } else {
+                    notifyChanged();
+                }
+            } else {
+                update(false);
+            }
+        });
+        boxPlacementToggle?.addEventListener("change", () => {
+            setBoxPlacementEnabled(boxPlacementToggle.checked);
         });
         for (const eventName of ["input", "change"]) {
             root.addEventListener(eventName, event => {

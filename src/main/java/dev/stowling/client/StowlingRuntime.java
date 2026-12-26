@@ -60,6 +60,7 @@ public final class StowlingRuntime implements AutoCloseable {
         var service = new V2ControlServiceImpl(configs, modules::inventory, storageSettings,
                 modules.coordinator(), modules::configure);
         service.setWarehouse(modules::warehouse);
+        service.setCategoryScanner(modules::scanCategoryZone);
         service.setItemIcons(model -> dev.stowling.client.automation.ItemIconService.SHARED
                 .request(model).join());
         var historyFile = configDirectory.resolve("stowling-material-history.json");

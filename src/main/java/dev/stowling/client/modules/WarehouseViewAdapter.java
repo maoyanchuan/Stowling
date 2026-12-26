@@ -5,6 +5,7 @@ import com.stowling.modules.cache.ContainerKey;
 import com.stowling.modules.cache.ContainerType;
 import com.stowling.modules.warehouse.StorageRule;
 import com.stowling.modules.warehouse.Warehouse;
+import com.stowling.modules.warehouse.WarehouseConfig;
 import com.stowling.modules.warehouse.WarehouseEntry;
 import dev.stowling.control.InventoryInfo;
 import dev.stowling.control.InventoryItemInfo;
@@ -76,7 +77,26 @@ public final class WarehouseViewAdapter {
                             new BlockPos(pos.x(), pos.y(), pos.z()), type);
                     var rule = StorageRule.whole(parts.size() * 27, Set.of(),
                             StorageRule.Form.EITHER);
-                    warehouse.register(new WarehouseEntry(key, group, Set.of(), rule));
+                    var binding = zone.bindings().stream()
+                            .filter(value -> value.id().toString().equals(group))
+                            .findFirst().orElse(null);
+                    BlockPos standingBlock = null;
+                    BlockPos boxPosition = null;
+                    if (binding != null && binding.standingPlan() != null
+                            && binding.standingPlan().enabled()
+                            && !binding.standingPlan().points().isEmpty()) {
+                        var point = binding.standingPlan().points().getFirst().position();
+                        if (point != null) standingBlock = new BlockPos(point.blockPosition().x(),
+                                point.blockPosition().y(), point.blockPosition().z());
+                    }
+                    if (binding != null && binding.storagePolicy() != null
+                            && binding.storagePolicy().packingArea() != null) {
+                        var packing = binding.storagePolicy().packingArea();
+                        boxPosition = new BlockPos(packing.minX(), packing.minY(), packing.minZ());
+                    }
+                    var access = new WarehouseConfig.Access(standingBlock, boxPosition);
+                    warehouse.register(new WarehouseEntry(key, group, Set.of(), rule, null,
+                            Set.of(), access));
                     layout.put(key, parts);
                 }
             }

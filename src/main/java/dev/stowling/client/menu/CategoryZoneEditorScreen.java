@@ -51,6 +51,8 @@ final class CategoryZoneEditorScreen extends MenuScreen {
     private boolean ignoreSupportBlock;
     private String supportBlock;
     private boolean ignoreRepeatedBlocks;
+    private boolean autoStandingEnabled;
+    private boolean boxPlacementEnabled;
     private CategoryScanDefinition scan;
     private List<CategoryBindingDefinition> bindings;
     private List<SupportBlockAssignment> supportAssignments;
@@ -100,6 +102,8 @@ final class CategoryZoneEditorScreen extends MenuScreen {
                 setFeedback(Component.literal("已复制通用设置，请选择新位置并扫描布局"), false);
             }
             this.scan = null;
+            this.autoStandingEnabled = false;
+            this.boxPlacementEnabled = false;
             this.bindings = List.of();
             this.supportAssignments = List.of();
         } else {
@@ -111,6 +115,8 @@ final class CategoryZoneEditorScreen extends MenuScreen {
                 area = editing.bindings().getFirst().storageArea();
             }
             this.scan = editing.scan();
+            this.autoStandingEnabled = this.scan != null && this.scan.autoStandingEnabled();
+            this.boxPlacementEnabled = this.scan != null && this.scan.boxPlacementEnabled();
             this.bindings = editing.bindings();
             this.supportAssignments = editing.supportBlockAssignments() == null
                     ? List.of() : editing.supportBlockAssignments();
@@ -172,6 +178,12 @@ final class CategoryZoneEditorScreen extends MenuScreen {
         scanButton = addButton(label("zone_scan_now"), fieldX + 112, y, 104, this::runScan);
         scanButton.active = !busy;
         addButton(label("zone_scan_logs"), fieldX + 220, y, 84, this::openScanLogs);
+        y += ROW + 2;
+
+        addToggle(Component.literal("手长站位"), fieldX, y, 148, autoStandingEnabled,
+                v -> autoStandingEnabled = v);
+        addToggle(Component.literal("指定放盒"), fieldX + 152, y, 152, boxPlacementEnabled,
+                v -> boxPlacementEnabled = v);
 
         addButton(label("save"), left, footerY(), 80, this::save).active = !busy;
         addButton(Component.translatable("gui.cancel"), left + 84, footerY(), 80, this::onClose);
@@ -294,9 +306,13 @@ final class CategoryZoneEditorScreen extends MenuScreen {
         setFeedback(label("zone_scanning"), false);
         CompletableFuture.supplyAsync(() -> {
             CategoryScanResult preview = controls.scanCategoryZone(
-                    new CategoryScanRequest(bounds, null, options, false, null));
+                    new CategoryScanRequest(bounds, null, options, false, null,
+                            supportAssignments, List.of(), false,
+                            autoStandingEnabled, boxPlacementEnabled));
             return controls.scanCategoryZone(
-                    new CategoryScanRequest(bounds, preview.scan(), options, false, null));
+                    new CategoryScanRequest(bounds, preview.scan(), options, false, null,
+                            supportAssignments, List.of(), false,
+                            autoStandingEnabled, boxPlacementEnabled));
         }).whenComplete((confirmed, failure) -> minecraft.execute(() -> {
             busy = false;
             if (scanButton != null) {
@@ -305,8 +321,11 @@ final class CategoryZoneEditorScreen extends MenuScreen {
             if (failure == null && confirmed != null) {
                 scan = confirmed.scan();
                 bindings = confirmed.bindings();
-                setFeedback(Component.literal("扫描完成：识别 " + bindings.size() + " 组绑定，点保存生效"),
-                        false);
+                String extra = confirmed.boxPlacementWarning() == null
+                        || confirmed.boxPlacementWarning().isBlank()
+                        ? "" : "（" + confirmed.boxPlacementWarning() + "）";
+                setFeedback(Component.literal("扫描完成：识别 " + bindings.size()
+                        + " 组绑定，点保存生效" + extra), false);
             } else {
                 Throwable cause = failure instanceof CompletionException
                         && failure.getCause() != null ? failure.getCause() : failure;

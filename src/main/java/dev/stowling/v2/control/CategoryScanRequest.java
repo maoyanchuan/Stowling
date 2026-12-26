@@ -8,12 +8,24 @@ import dev.stowling.v2.model.SupportBlockAssignment;
 import java.util.List;
 
 public record CategoryScanRequest(AreaBounds area, CategoryScanDefinition scan,
-        CategoryZoneOptions categoryOptions, Boolean refreshMarkers, CategoryScanDefinition previousScan,
+        CategoryZoneOptions categoryOptions, Boolean refreshMarkers,
+        CategoryScanDefinition previousScan,
         List<SupportBlockAssignment> supportBlockAssignments, List<String> supportBlockIds,
-        boolean supportSelectionOnly) {
+        boolean supportSelectionOnly, Boolean autoStandingEnabled, Boolean boxPlacementEnabled) {
     public CategoryScanRequest(AreaBounds area, CategoryScanDefinition scan,
-            CategoryZoneOptions categoryOptions, Boolean refreshMarkers, CategoryScanDefinition previousScan) {
-        this(area, scan, categoryOptions, refreshMarkers, previousScan, List.of(), List.of(), false);
+            CategoryZoneOptions categoryOptions, Boolean refreshMarkers,
+            CategoryScanDefinition previousScan) {
+        this(area, scan, categoryOptions, refreshMarkers, previousScan, List.of(), List.of(),
+                false, null, null);
+    }
+
+    public CategoryScanRequest(AreaBounds area, CategoryScanDefinition scan,
+            CategoryZoneOptions categoryOptions, Boolean refreshMarkers,
+            CategoryScanDefinition previousScan,
+            List<SupportBlockAssignment> supportBlockAssignments,
+            List<String> supportBlockIds, boolean supportSelectionOnly) {
+        this(area, scan, categoryOptions, refreshMarkers, previousScan, supportBlockAssignments,
+                supportBlockIds, supportSelectionOnly, null, null);
     }
 
     public CategoryScanRequest {

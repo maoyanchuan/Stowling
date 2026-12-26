@@ -2,6 +2,7 @@ package dev.stowling.v2.config;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.google.gson.Gson;
 import dev.stowling.domain.BlockPosition;
@@ -71,4 +72,34 @@ class CategoryScanPersistenceTest {
         var restored = new ConfigStore(path).read().config().categoryZones().getFirst();
         assertEquals(zone, restored);
     }
+    @org.junit.jupiter.api.Test
+    void roundTripPreservesPlacementOptionsAndSingleWideSlice() {
+        var options = new dev.stowling.v2.model.CategoryZoneOptions(
+                "single", "container-item", "bulk", "inside-box", "", false, "", 27);
+        var area = new AreaBounds(0, 64, 0, 1, 64, 0);
+        var template = new CategoryBindingDefinition(UUID.randomUUID(),
+                new AreaBounds(0, 64, 0, 0, 64, 0),
+                new AreaBounds(0, 64, 0, 0, 64, 0),
+                "MARKER_CONTAINER_CONTENTS", List.of(), List.of(), null, null, false, "", true,
+                options);
+        var block = new CategoryScanBlock(new BlockPosition(0, 64, 0),
+                "minecraft:barrel", "barrel", "north", null, 0, false);
+        var slices = List.of(new CategoryScanSlice(0, new BlockPosition(0, 64, 0), ""));
+        var scan = new CategoryScanDefinition(area, "minecraft:overworld", "X", 2, 0, 1,
+                List.of(template), List.of(block), slices, null, java.util.Map.of(),
+                java.util.Map.of(), List.of(), List.of(), CategoryScanDefinition.MANUAL, true,
+                4.5, true, new BlockPosition(2, 64, 0));
+        var json = new Gson().toJsonTree(scan);
+        CategoryScanJson.validate(json);
+        var restored = new Gson().fromJson(json, CategoryScanDefinition.class);
+        assertTrue(restored.autoStandingEnabled());
+        assertEquals(4.5, restored.playerReach());
+        assertTrue(restored.boxPlacementEnabled());
+        assertEquals(new BlockPosition(2, 64, 0), restored.boxPlacementPosition());
+        assertEquals(1, restored.sliceCount());
+        var binding = SavedCategoryLayout.savedBindings(restored).getFirst();
+        assertEquals(new AreaBounds(2, 64, 0, 2, 64, 0),
+                binding.storagePolicy().packingArea());
+    }
+
 }

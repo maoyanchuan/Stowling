@@ -450,6 +450,20 @@
             delete result.scan.supportSelectionOnly;
             result.scan.markerRefreshMode = value.scan.markerRefreshMode === "before-task"
                 ? "before-task" : "manual";
+            result.scan.autoStandingEnabled = Boolean(value.scan.autoStandingEnabled);
+            if (typeof value.scan.playerReach === "number" && Number.isFinite(value.scan.playerReach)
+                    && value.scan.playerReach > 0) {
+                result.scan.playerReach = value.scan.playerReach;
+            } else {
+                delete result.scan.playerReach;
+            }
+            result.scan.boxPlacementEnabled = Boolean(value.scan.boxPlacementEnabled);
+            if (result.scan.boxPlacementEnabled && value.scan.boxPlacementPosition
+                    && ["x", "y", "z"].every(axis => Number.isInteger(value.scan.boxPlacementPosition[axis]))) {
+                result.scan.boxPlacementPosition = copy(value.scan.boxPlacementPosition);
+            } else {
+                result.scan.boxPlacementPosition = null;
+            }
             if (value.reverifyScanOnSave) {
                 result.reverifyScanOnSave = true;
             }

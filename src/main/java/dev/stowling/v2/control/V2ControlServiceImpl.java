@@ -73,6 +73,7 @@ public final class V2ControlServiceImpl implements V2ControlService {
     private CoordinateDirectory cachedDirectory;
     private final dev.stowling.v2.scan.CategoryScanDiagnosticLog scanDiagnostics;
     private Function<Boolean, WarehouseInventory> warehouse;
+    private Function<CategoryScanRequest, dev.stowling.v2.scan.CategoryScanResult> categoryScanner;
 
     private static IllegalStateException unavailable() {
         return new IllegalStateException("任务尚未接入，暂时无法启动");
@@ -111,7 +112,22 @@ public final class V2ControlServiceImpl implements V2ControlService {
 
     @Override
     public dev.stowling.v2.scan.CategoryScanResult scanCategoryZone(CategoryScanRequest request) {
-        throw new IllegalStateException("扫描模块尚未接入，暂时无法现场扫描");
+        if (categoryScanner == null) {
+            throw new IllegalStateException("扫描模块尚未接入，暂时无法现场扫描");
+        }
+        var capture = scanDiagnostics.begin("SCAN", request.area(), request.scan(),
+                request.categoryOptions(), Map.of());
+        try {
+            var result = categoryScanner.apply(request);
+            capture.finish(result, null);
+            return new dev.stowling.v2.scan.CategoryScanResult(result.scan(), result.bindings(),
+                    capture.id(), result.detectedSupportBlockIds(), result.refreshSummary(),
+                    result.stationPreservation(), result.supportBlockSelection(),
+                    result.boxPlacementWarning());
+        } catch (RuntimeException exception) {
+            capture.finish(null, exception);
+            throw exception;
+        }
     }
 
     private final CategoryRuleRegistry categoryRules =
@@ -174,6 +190,11 @@ public final class V2ControlServiceImpl implements V2ControlService {
 
     public void setWarehouse(Function<Boolean, WarehouseInventory> warehouse) {
         this.warehouse = Objects.requireNonNull(warehouse);
+    }
+
+    public void setCategoryScanner(Function<CategoryScanRequest,
+            dev.stowling.v2.scan.CategoryScanResult> scanner) {
+        categoryScanner = Objects.requireNonNull(scanner);
     }
 
     @Override
@@ -2189,7 +2210,13 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 throw new V2ValidationException(exception.getMessage(), exception);
             }
             if (result == null) {
-                throw new V2ValidationException("扫描模块尚未接入，无法核对变更后的布局");
+                if (categoryScanner == null) {
+                    throw new V2ValidationException("扫描模块尚未接入，无法核对变更后的布局");
+                }
+                result = categoryScanner.apply(new CategoryScanRequest(overallArea,
+                        requestedScan.withTemplates(templates), options, false, null, assignments,
+                        List.of(), false, requestedScan.autoStandingEnabled(),
+                        requestedScan.boxPlacementEnabled()));
             }
             if (result.bindings().isEmpty()) {
                 throw new V2ValidationException("所有片均未通过核对，请校正母版后重新确认");

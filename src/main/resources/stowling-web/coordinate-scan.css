@@ -1224,13 +1224,155 @@ body[data-page="coordinates"] .fullscreen-exit-btn {
     display: inline-flex;
     flex-direction: row;
     align-items: center;
-    gap: 8px;
-    max-width: 220px;
+    gap: 6px;
+    max-width: 280px;
+}
+
+.scan-layer-stepper {
+    display: inline-flex;
+    align-items: center;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    overflow: hidden;
+    background: var(--bg);
+}
+
+.scan-layer-stepper button {
+    min-width: 26px;
+    min-height: 30px;
+    padding: 0 6px;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    color: var(--text);
+    cursor: pointer;
+}
+
+.scan-layer-stepper button:hover:not(:disabled) {
+    background: var(--accent-soft);
+    color: var(--accent-strong);
 }
 
 .scan-layer-label input {
-    width: 72px;
-    min-height: 32px;
+    width: 64px;
+    min-height: 30px;
+    border: 0;
+    border-left: 1px solid var(--line);
+    border-right: 1px solid var(--line);
+    border-radius: 0;
+    text-align: center;
+    background: transparent;
+}
+
+.scan-layer-label small {
+    color: var(--muted);
+    font-size: 11.5px;
+    white-space: nowrap;
+}
+
+.coord-scan-options-bar {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px 16px;
+    margin-bottom: 10px;
+}
+
+.coord-scan-option-item {
+    min-width: 0;
+}
+
+.coord-scan-option-head {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.coord-scan-box-warning {
+    grid-column: 1 / -1;
+    margin: 0;
+    padding: 7px 11px;
+    border: 1px solid rgba(154, 100, 23, 0.34);
+    border-radius: 9px;
+    background: rgba(154, 100, 23, 0.08);
+    color: var(--warning);
+    font-size: 12px;
+    line-height: 1.45;
+}
+
+.classic-board .box-placement-marker rect {
+    fill: rgba(139, 92, 246, 0.22);
+    stroke: #7c3aed;
+    stroke-width: 1.8;
+}
+
+.classic-board .box-placement-marker.is-active rect {
+    fill: rgba(124, 58, 237, 0.34);
+    stroke: #6d28d9;
+    stroke-width: 2.2;
+}
+
+.classic-board .box-placement-marker.is-warning rect {
+    fill: rgba(180, 83, 9, 0.22);
+    stroke: var(--warning);
+}
+
+.classic-board .box-placement-marker text {
+    fill: #5b21b6;
+    font-size: 11px;
+    font-weight: 700;
+}
+
+:root[data-theme="gray"] .classic-board .box-placement-marker rect {
+    fill: rgba(167, 139, 250, 0.26);
+    stroke: #c4b5fd;
+}
+
+:root[data-theme="gray"] .classic-board .box-placement-marker text {
+    fill: #ede9fe;
+}
+
+.box-editor-panel {
+    display: grid;
+    gap: 10px;
+}
+
+.box-coord-inputs {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+}
+
+.box-coord-inputs label {
+    display: grid;
+    gap: 3px;
+    font-size: 11.5px;
+    color: var(--muted);
+}
+
+.box-coord-inputs input {
+    width: 100%;
+    min-width: 0;
+    padding: 5px 6px;
+    font-size: 12.5px;
+}
+
+.box-editor-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.inspector-chip.is-box {
+    border-color: rgba(124, 58, 237, 0.38);
+    background: rgba(124, 58, 237, 0.1);
+    color: #6d28d9;
+}
+
+@media (max-width: 720px) {
+    .coord-scan-options-bar {
+        grid-template-columns: 1fr;
+    }
 }
 
 @media (max-width: 480px) {

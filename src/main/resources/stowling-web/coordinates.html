@@ -746,6 +746,41 @@
                                                 </div>
                                             </div>
 
+                                            <!-- 扫描前选项条：按手长自动选站位 & 指定放盒坐标（均默认关闭） -->
+                                            <div id="category-scan-options-bar" class="coord-subtle-card coord-scan-options-bar" hidden>
+                                                <div class="coord-scan-option-item">
+                                                    <div class="coord-switch-copy">
+                                                        <label class="coord-switch" for="category-scan-auto-standing">
+                                                            <input id="category-scan-auto-standing" type="checkbox" role="switch"
+                                                                   aria-label="根据手长自动选择指定站位">
+                                                        </label>
+                                                        <div>
+                                                            <div class="coord-scan-option-head">
+                                                                <strong class="coord-row-title">按手长自动选站位</strong>
+                                                                <span id="category-scan-reach-pill" class="coord-size-pill mono-num" hidden></span>
+                                                            </div>
+                                                            <p class="coord-row-sub">默认关闭；开启后扫描时按游戏内真实手长自动计算并合并站位</p>
+                                                        </div>
+                                                    </div>
+                                                </div>
+                                                <div class="coord-scan-option-item">
+                                                    <div class="coord-switch-copy">
+                                                        <label class="coord-switch" for="category-scan-box-placement">
+                                                            <input id="category-scan-box-placement" type="checkbox" role="switch"
+                                                                   aria-label="指定放盒坐标">
+                                                        </label>
+                                                        <div>
+                                                            <div class="coord-scan-option-head">
+                                                                <strong class="coord-row-title">指定放盒坐标</strong>
+                                                                <span id="category-scan-box-pill" class="coord-size-pill mono-num" hidden></span>
+                                                            </div>
+                                                            <p class="coord-row-sub">默认关闭；开启后自动推荐一个安全放盒点并随单片平移，可在画布中查看和修改</p>
+                                                        </div>
+                                                    </div>
+                                                </div>
+                                                <p id="category-scan-box-warning" class="coord-scan-box-warning" role="status" aria-live="polite" hidden></p>
+                                            </div>
+
                                             <!-- 扫描母版画布工作台 -->
                                             <section id="category-scan-panel" class="category-scan-panel" hidden>
                                                 <p id="category-scan-status" class="coord-scan-status" role="status" aria-live="polite"></p>
@@ -756,7 +791,12 @@
                                                             <strong id="category-scan-fullscreen-title" class="fullscreen-title" hidden></strong>
                                                             <label class="scan-layer-label" hidden>
                                                                 <span>母版切面</span>
-                                                                <input id="category-scan-layer" type="number" step="1" class="mono-num">
+                                                                <div class="scan-layer-stepper">
+                                                                    <button id="category-scan-layer-prev" type="button" aria-label="上一层切面">‹</button>
+                                                                    <input id="category-scan-layer" type="number" step="1" class="mono-num">
+                                                                    <button id="category-scan-layer-next" type="button" aria-label="下一层切面">›</button>
+                                                                </div>
+                                                                <small id="category-scan-layer-meta" class="mono-num"></small>
                                                             </label>
                                                         </div>
                                                         <div class="category-scan-actions-right">
@@ -781,6 +821,7 @@
                                                                 <button type="button" data-canvas-mode="blocks" aria-pressed="true">1. 摆放方块</button>
                                                                 <button type="button" data-canvas-mode="areas" aria-pressed="false">2. 绑定区域</button>
                                                                 <button type="button" data-canvas-mode="stations" aria-pressed="false">3. 站位安排</button>
+                                                                <button type="button" data-canvas-mode="box" aria-pressed="false">4. 放盒坐标</button>
                                                             </div>
                                                             <div class="classic-toolbar-right">
                                                                 <label class="classic-overlay-toggle" title="在摆放方块时叠加显示所有绑定组范围">

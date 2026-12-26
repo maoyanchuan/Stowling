@@ -665,13 +665,16 @@ public final class V2ControlServer implements AutoCloseable {
             requireMethod(method, "POST");
             JsonObject json = object(body);
             requireFieldsAny(json, Set.of("area", "scan", "categoryOptions", "refreshMarkers",
-                    "previousScan", "supportBlockAssignments", "supportBlockIds", "supportSelectionOnly"), Set.of("area"));
+                    "previousScan", "supportBlockAssignments", "supportBlockIds", "supportSelectionOnly",
+                    "autoStandingEnabled", "boxPlacementEnabled"), Set.of("area"));
             dev.stowling.v2.config.CategoryScanJson.area(json.get("area"));
             var result = service.scanCategoryZone(new dev.stowling.v2.control.CategoryScanRequest(
                     V2Json.gson().fromJson(json.get("area"), dev.stowling.v2.model.AreaBounds.class),
                     categoryScan(json, "scan"), categoryOptions(json), optionalBoolean(json, "refreshMarkers"),
                     categoryScan(json, "previousScan"), dev.stowling.v2.config.SupportBlockJson.read(json),
-                    stringArray(json, "supportBlockIds"), optionalBoolean(json, "supportSelectionOnly")));
+                    stringArray(json, "supportBlockIds"), optionalBoolean(json, "supportSelectionOnly"),
+                    optionalBooleanValue(json, "autoStandingEnabled"),
+                    optionalBooleanValue(json, "boxPlacementEnabled")));
             sendJson(exchange, 200, WebViews.editorScan(result));
             return;
         }

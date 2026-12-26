@@ -10,3 +10,7 @@ pluginManagement {
 }
 
 rootProject.name = 'Stowling'
+
+if (file('modules/build.gradle').exists()) {
+    includeBuild('modules')
+}

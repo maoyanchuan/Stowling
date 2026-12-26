@@ -25,9 +25,19 @@
     const zone = $("auto-eat-zone");
     const range = $("auto-eat-range");
     const food = $("auto-eat-food");
+    const foodRow = $("auto-eat-food-row");
+    const foodTrigger = $("auto-eat-food-trigger");
+    const foodIcon = $("auto-eat-food-icon");
+    const foodLabel = $("auto-eat-food-label");
+    const foodDrawer = $("auto-eat-food-drawer");
+    const foodSearch = $("auto-eat-food-search");
+    const foodCount = $("auto-eat-food-count");
+    const foodList = $("auto-eat-food-list");
     const foodNote = $("auto-eat-food-note");
     const foods = new Map();
     const foodNames = new Map();
+    let foodDrawerOpen = false;
+    let foodIconModel = "";
     let zones = [];
     let resourceDirectory = {coordinates: [], regions: [], categoryZones: [], catalog: {}};
     let loadingFoods = false;
@@ -36,7 +46,10 @@
     const flow = window.StowlingTaskFlow?.create($("auto-eat-flow-section"), {
         initialStep: "trigger",
         hasSkippable: true,
-        onStepChange: () => selects?.refresh(true),
+        onStepChange: () => {
+            closeFoodDrawer(false);
+            selects?.refresh(true);
+        },
         onReset(key) {
             if (!editor || locked() || !canEdit()) return;
             if (key === "refill") {
@@ -77,6 +90,7 @@
         draftToggle, autosave, problem,
         expanded: () => editor?.expanded,
         collapse() {
+            closeFoodDrawer(false);
             editor.expanded = false;
             updateControls();
         }
@@ -101,7 +115,7 @@
             [/分类区|食物箱|食物来源|区域|仓库|文件夹/, activeSource],
             [/间隔/, "auto-eat-interval"], [/阈值|饱食度/, "auto-eat-threshold"],
             [/补给数量|拿取数量/, "auto-eat-refill-count"],
-            [/有效的食物和进食设置/, invalid], [/食物/, "auto-eat-food"]
+            [/有效的食物和进食设置/, invalid], [/食物/, "auto-eat-food-trigger"]
         ]);
         if (located?.[0]) {
             flow?.revealField(located[0]);
@@ -187,6 +201,10 @@
         newTask.hidden = !editAllowed;
         newTask.disabled = disabled || !editAllowed;
         fields.disabled = disabled || !editAllowed;
+        if (foodTrigger) {
+            foodTrigger.disabled = disabled || !editAllowed;
+            if (foodTrigger.disabled && foodDrawerOpen) closeFoodDrawer(false);
+        }
         remove.hidden = editor?.id === null || !editAllowed;
         remove.disabled = disabled || !editAllowed || editingRunning;
         updateSource();
@@ -493,18 +511,138 @@
         return /^[a-z0-9_.-]+:[a-z0-9_./-]+$/.test(id) ? id : null;
     }
 
-    function describeFood() {
-        const id = selectedFood();
-        const query = food.value.trim().toLowerCase();
-        const options = [];
+    function parseCustomFoodId(raw) {
+        const id = String(raw ?? "").trim().toLowerCase();
+        if (!id) return null;
+        if (foods.has("minecraft:" + id)) return "minecraft:" + id;
+        return /^[a-z0-9_.-]+:[a-z0-9_./-]+$/.test(id) ? id : null;
+    }
+
+    function applyFoodIcon(img, model) {
+        if (!img) return;
+        img.hidden = true;
+        img.removeAttribute("src");
+        if (!model || typeof S.itemIcon !== "function") return;
+        img.dataset.model = model;
+        void S.itemIcon(model).then(source => {
+            if (img.dataset.model !== model || !source) return;
+            img.src = source;
+            img.hidden = false;
+        });
+    }
+
+    function renderFoodList() {
+        if (!foodList) return;
+        const currentId = selectedFood();
+        const rawQuery = foodSearch ? foodSearch.value.trim() : "";
+        const query = rawQuery.toLowerCase();
+        const matches = [];
         for (const [key, name] of foods) {
-            if (name.toLowerCase().includes(query) || key.includes(query)) {
-                options.push(new Option(name, key));
+            if (!query || name.toLowerCase().includes(query) || key.toLowerCase().includes(query)) {
+                matches.push({id: key, name, duplicate: foodNames.get(name) === null});
             }
         }
-        $("auto-eat-suggestions").replaceChildren(...options);
-        foodNote.textContent = foods.has(id) ? foods.get(id) + " · " + id
-            : "输入中文名称或物品 ID 搜索。";
+        const customId = rawQuery ? parseCustomFoodId(rawQuery) : null;
+        const showCustom = Boolean(customId && !foods.has(customId));
+        if (foodCount) {
+            foodCount.textContent = matches.length
+                ? (query ? `找到 ${matches.length} 种` : `共 ${matches.length} 种食物`)
+                : (showCustom ? "自定义物品 ID" : "无匹配食物");
+        }
+        const nodes = [];
+        if (showCustom) {
+            const button = S.element("button", "food-pill");
+            button.type = "button";
+            button.role = "option";
+            button.dataset.foodId = customId;
+            button.setAttribute("aria-selected", String(currentId === customId));
+            const title = S.element("span", "", `使用自定义：${customId}`);
+            button.append(title);
+            button.addEventListener("click", () => chooseFood(customId));
+            nodes.push(button);
+        }
+        for (const entry of matches) {
+            const button = S.element("button", "food-pill");
+            button.type = "button";
+            button.role = "option";
+            button.dataset.foodId = entry.id;
+            button.title = `${entry.name} · ${entry.id}`;
+            button.setAttribute("aria-selected", String(currentId === entry.id));
+            if (typeof S.itemIcon === "function") {
+                const iconEl = document.createElement("img");
+                iconEl.className = "food-picker-icon";
+                iconEl.alt = "";
+                iconEl.width = 18;
+                iconEl.height = 18;
+                iconEl.hidden = true;
+                button.append(iconEl);
+                applyFoodIcon(iconEl, entry.id);
+            }
+            button.append(S.element("span", "", entry.name));
+            if (entry.duplicate || query.includes(":")) {
+                button.append(S.element("span", "food-pill-meta", entry.id));
+            }
+            button.addEventListener("click", () => chooseFood(entry.id));
+            nodes.push(button);
+        }
+        if (!nodes.length) {
+            nodes.push(S.element("p", "food-picker-empty",
+                "未找到匹配食物，可直接输入完整物品 ID（例如 minecraft:bread）"));
+        }
+        foodList.replaceChildren(...nodes);
+    }
+
+    function openFoodDrawer() {
+        if (!foodDrawer || !foodTrigger || foodTrigger.disabled) return;
+        foodDrawerOpen = true;
+        foodDrawer.hidden = false;
+        foodDrawer.inert = false;
+        foodTrigger.setAttribute("aria-expanded", "true");
+        foodRow?.classList.add("is-coord-drawer-open");
+        if (foodSearch) foodSearch.value = "";
+        void loadFoods();
+        renderFoodList();
+        foodSearch?.focus({preventScroll: true});
+    }
+
+    function closeFoodDrawer(restoreFocus = false) {
+        if (!foodDrawerOpen || !foodDrawer || !foodTrigger) return;
+        foodDrawerOpen = false;
+        foodDrawer.hidden = true;
+        foodDrawer.inert = true;
+        foodTrigger.setAttribute("aria-expanded", "false");
+        foodRow?.classList.remove("is-coord-drawer-open");
+        if (restoreFocus) foodTrigger.focus({preventScroll: true});
+    }
+
+    function chooseFood(id) {
+        if (!id) return;
+        food.value = id;
+        describeFood();
+        closeFoodDrawer(true);
+        food.dispatchEvent(new Event("input", {bubbles: true}));
+    }
+
+    function describeFood() {
+        const id = selectedFood();
+        const label = id ? (foods.get(id) || id.replace(/^minecraft:/, "")) : "请选择食物";
+        if (foodLabel) {
+            foodLabel.textContent = label;
+            foodLabel.classList.toggle("is-placeholder", !id);
+        }
+        if (foodTrigger) {
+            foodTrigger.title = id ? (foods.has(id) ? `${foods.get(id)} · ${id}` : id) : "请选择食物";
+        }
+        if (foodIcon && foodIconModel !== (id || "")) {
+            foodIconModel = id || "";
+            applyFoodIcon(foodIcon, foodIconModel);
+        }
+        foodNote.textContent = id && foods.has(id)
+            ? `${foods.get(id)} · ${id}（仅食用背包里已锁定的该食物）`
+            : id
+                ? `${id}（仅食用背包里已锁定的该食物）`
+                : "点击选择食物，仅食用背包里已锁定的该食物。";
+        if (foodDrawerOpen) renderFoodList();
     }
 
     /** @returns {void} */
@@ -799,7 +937,42 @@
         updateControls();
     });
     food.addEventListener("input", describeFood);
-    form.addEventListener("input", () => {
+    foodTrigger?.addEventListener("click", () => {
+        if (foodDrawerOpen) closeFoodDrawer(false);
+        else openFoodDrawer();
+    });
+    foodSearch?.addEventListener("input", (event) => {
+        event.stopPropagation();
+        renderFoodList();
+    });
+    foodSearch?.addEventListener("keydown", (event) => {
+        if (event.key === "Escape") {
+            event.preventDefault();
+            closeFoodDrawer(true);
+            return;
+        }
+        if (event.key === "Enter") {
+            event.preventDefault();
+            const options = foodList?.querySelectorAll("[role=option]") || [];
+            if (options.length === 1) {
+                chooseFood(options[0].dataset.foodId);
+            } else {
+                const customId = parseCustomFoodId(foodSearch.value);
+                if (customId) chooseFood(customId);
+                else if (options.length > 1) {
+                    page.showMessage("请从列表选择食物，或输入完整物品 ID", true);
+                }
+            }
+        }
+    });
+    document.addEventListener("pointerdown", (event) => {
+        if (!foodDrawerOpen) return;
+        const targetNode = event.target;
+        if (foodTrigger?.contains(targetNode) || foodDrawer?.contains(targetNode)) return;
+        closeFoodDrawer(false);
+    }, window.Stowling?.pageEvents);
+    form.addEventListener("input", (event) => {
+        if (event.target === foodSearch) return;
         if (!editor) return;
         editVersion += 1;
         editor.dirty = true;

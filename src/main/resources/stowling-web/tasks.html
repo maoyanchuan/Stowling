@@ -1420,18 +1420,50 @@
                                                         </label>
                                                     </div>
                                                     <div class="classify-stage-panel" data-flow-panel="food" hidden>
-                                                        <div class="move-field">
+                                                        <div class="move-field" id="auto-eat-food-row">
                                                             <span class="settings-copy">
-                                                                <label for="auto-eat-food">食物</label>
+                                                                <label for="auto-eat-food-trigger">食物</label>
                                                                 <span id="auto-eat-food-note" class="settings-description">
-                                                                    输入中文名称或物品 ID 搜索，仅食用背包里已锁定的该食物。
+                                                                    点击选择食物，仅食用背包里已锁定的该食物。
                                                                 </span>
                                                             </span>
-                                                            <input id="auto-eat-food" type="text"
-                                                                   placeholder="面包 / minecraft:bread"
-                                                                   list="auto-eat-suggestions" aria-describedby="auto-eat-food-note"
-                                                                   spellcheck="false" autocomplete="off" required>
-                                                            <datalist id="auto-eat-suggestions"></datalist>
+                                                            <div class="task-select-wrap food-picker-wrap">
+                                                                <input id="auto-eat-food" type="hidden" required>
+                                                                <button id="auto-eat-food-trigger"
+                                                                        class="task-select-trigger food-picker-trigger"
+                                                                        type="button"
+                                                                        aria-haspopup="listbox"
+                                                                        aria-expanded="false"
+                                                                        aria-controls="auto-eat-food-drawer"
+                                                                        aria-describedby="auto-eat-food-note">
+                                                                    <span class="task-select-current food-picker-current">
+                                                                        <img id="auto-eat-food-icon"
+                                                                             class="food-picker-icon"
+                                                                             alt="" width="18" height="18" hidden>
+                                                                        <span id="auto-eat-food-label"
+                                                                              class="coord-current-text">请选择食物</span>
+                                                                    </span>
+                                                                    <span class="task-select-arrow" aria-hidden="true"></span>
+                                                                </button>
+                                                            </div>
+                                                        </div>
+                                                        <div id="auto-eat-food-drawer"
+                                                             class="coord-inline-drawer food-inline-drawer"
+                                                             hidden inert>
+                                                            <div class="coord-drawer-bar">
+                                                                <input id="auto-eat-food-search"
+                                                                       class="coord-drawer-search food-drawer-search"
+                                                                       type="search"
+                                                                       placeholder="搜索中文名称或输入完整物品 ID…"
+                                                                       aria-label="搜索食物"
+                                                                       spellcheck="false" autocomplete="off">
+                                                                <span id="auto-eat-food-count"
+                                                                      class="food-drawer-count"></span>
+                                                            </div>
+                                                            <div id="auto-eat-food-list"
+                                                                 class="coord-pill-cloud food-pill-cloud"
+                                                                 role="listbox"
+                                                                 aria-label="可选食物列表"></div>
                                                         </div>
                                                         <label class="move-field" for="auto-eat-stop-when-full">
                                                             <span class="settings-copy">

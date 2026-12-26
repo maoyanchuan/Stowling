@@ -146,9 +146,12 @@ public final class AutoEatSchedulerTask implements SchedulerTask {
                     Math.min(refillIndex, refillTargets.size()),
                     Math.max(1, refillTargets.size()), null);
             case REFILL_WITHDRAW -> new TaskProgress("拿取补给食物",
-                    refilledCount, parameters.refillCount(), null);
-            case EATING -> new TaskProgress("正在进食",
-                    eatenCount, parameters.stopWhenFull() ? 0 : 1, null);
+                    Math.min(refilledCount, parameters.refillCount()),
+                    parameters.refillCount(), null);
+            case EATING -> parameters.stopWhenFull()
+                    ? new TaskProgress("正在进食", eatenCount, -1,
+                            eatenCount > 0 ? "已进食 " + eatenCount + " 个" : null)
+                    : new TaskProgress("正在进食", Math.min(eatenCount, 1), 1, null);
             case DONE -> new TaskProgress("进食完成", eatenCount, Math.max(1, eatenCount), null);
         };
     }

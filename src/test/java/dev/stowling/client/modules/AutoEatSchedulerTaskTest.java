@@ -90,10 +90,20 @@ class AutoEatSchedulerTaskTest {
         access.putSlot(2, BREAD, 5, true, Set.of(AutoEatSchedulerTask.ACTOR));
         access.biteFoodGain = 5;
 
+        var scheduler = new SchedulerController(new DummyServices());
         var task = createTask(access, true, false, 64, true, List.of(), null);
-        TaskStep result = runToCompletion(task, access, 30);
+        scheduler.submit(task);
+        for (int i = 0; i < 30; i++) {
+            access.advanceEatingTick();
+            scheduler.tick();
+            var state = scheduler.getState();
+            if (state.current().isEmpty()) {
+                break;
+            }
+        }
 
-        assertEquals(TaskStep.Status.SUCCESS, result.status());
+        var finished = scheduler.getState().lastFinished().orElseThrow();
+        assertEquals(com.stowling.modules.scheduler.SchedulerTaskStatus.SUCCESS, finished.status());
         assertEquals(20, access.foodLevel);
         assertEquals(3, access.slot(2).count());
         assertEquals(1, access.selectedSlot);

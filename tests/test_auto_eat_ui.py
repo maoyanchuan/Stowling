@@ -184,8 +184,11 @@ def test_paused_task_remains_editable_and_autosaves_without_starting(eat_page: A
     page.locator("#auto-eat-threshold").fill("12")
     page.locator("#auto-eat-interval").fill("3")
     select_step(page, "food")
-    page.locator("#auto-eat-food").fill("minecraft:baked_potato")
+    page.locator("#auto-eat-food-trigger").click()
+    page.locator("#auto-eat-food-search").fill("minecraft:baked_potato")
+    page.locator("#auto-eat-food-search").press("Enter")
     page.wait_for_function("backend.tasks[0].settings.foodItemId === 'minecraft:baked_potato'")
+    assert page.locator("#auto-eat-food-label").inner_text() == "烤马铃薯"
     select_step(page, "trigger")
     assert page.locator("#auto-eat-threshold").input_value() == "12"
     assert page.locator("#auto-eat-interval").input_value() == "3"
@@ -201,17 +204,23 @@ def test_chinese_food_and_zone_persist_without_mixing_sources(eat_page: Any) -> 
     page = eat_page
     open_settings(page)
     select_step(page, "food")
-    food = page.locator("#auto-eat-food")
-    food.fill("馅饼")
-    food.press("Enter")
+    page.locator("#auto-eat-food-trigger").click()
+    assert page.locator("#auto-eat-food-drawer").is_visible()
+    assert page.locator('#auto-eat-food-list [role="option"]').count() == 5
+    search = page.locator("#auto-eat-food-search")
+    search.fill("馅饼")
+    assert page.locator('#auto-eat-food-list [role="option"]').count() == 2
+    search.press("Enter")
     page.wait_for_function("document.querySelector('#auto-eat-message').textContent.includes('从列表选择')")
     assert page.evaluate("backend.tasks[0].settings.foodItemId") == "minecraft:bread"
-    food.fill("萝卜")
-    match = page.locator("#auto-eat-suggestions option")
+    search.fill("萝卜")
+    match = page.locator('#auto-eat-food-list [role="option"]')
     assert match.count() == 1
-    assert match.get_attribute("value") == "minecraft:golden_carrot"
-    food.fill("金胡萝卜")
+    assert match.get_attribute("data-food-id") == "minecraft:golden_carrot"
+    match.click()
     page.wait_for_function("backend.tasks[0].settings.foodItemId === 'minecraft:golden_carrot'")
+    assert page.locator("#auto-eat-food-drawer").is_hidden()
+    assert page.locator("#auto-eat-food-label").inner_text() == "金胡萝卜"
     assert "金胡萝卜" in page.locator("#auto-eat-food-note").inner_text()
     assert page.locator('#auto-eat-flow-canvas [data-flow-step="food"] .classify-node-val').inner_text() == "金胡萝卜 · 吃饱停"
     page.locator("#auto-eat-stop-when-full + .task-select-trigger").click()

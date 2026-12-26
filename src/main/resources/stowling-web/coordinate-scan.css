@@ -1454,6 +1454,16 @@ body[data-page="coordinates"] .classic-slice .classic-footer-actions .classic-re
     line-height: 1.45;
 }
 
+#category-scan-status[data-tone="error"] {
+    padding: 9px 12px;
+    border: 1px solid var(--danger);
+    border-radius: 10px;
+    background: var(--coord-danger-bg, #f8e8e6);
+    color: var(--danger);
+    font-size: 12.5px;
+    font-weight: 500;
+}
+
 #category-scan-status:empty {
     display: none;
 }

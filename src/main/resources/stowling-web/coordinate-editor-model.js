@@ -338,7 +338,10 @@
             }
             result.ruleId = unstackable ? "UNSTACKABLE_ITEMS"
                 : options.recognitionMode === "container-item"
-                    ? "MARKER_CONTAINER_CONTENTS" : "DIRECT_BLOCK_ID";
+                    ? "MARKER_CONTAINER_CONTENTS"
+                    : options.recognitionMode === "marker"
+                        ? "DIRECT_BLOCK_ID"
+                        : (original.ruleId || "DIRECT_BLOCK_ID");
             // Rotated marker chests cannot share a column with their wider storage slice.
             const separateBounds = ["X", "Z"].every(axis => {
                 const marker = [result[`markerFirst${axis}`], result[`markerSecond${axis}`]];

@@ -1604,6 +1604,7 @@
                 results.append(row);
             }
             if (!pending) {
+                delete status.dataset.tone;
                 const good = draft?.slices?.filter(slice => !slice.reason).length || 0;
                 const skippedGroups = (draft?.slices || []).reduce(
                     (sum, slice) => sum + (slice.skippedTemplateIds?.length || 0), 0
@@ -1786,7 +1787,9 @@
                     if (occupied.has(key) || ["x", "y", "z"].some(axis =>
                         point[axis] < bounds.first[axis] || point[axis] > bounds.second[axis])) {
                         update(false);
+                        status.dataset.tone = "error";
                         status.textContent = "方块越出母版范围或与其他方块重叠，已恢复原位置。";
+                        helpers.onError?.(status.textContent, {element: status, tab: "slice"});
                         return;
                     }
                     occupied.add(key);
@@ -1874,7 +1877,13 @@
                 if (extraSupportBlockIds.length) {
                     request.supportBlockIds = extraSupportBlockIds;
                 }
-            } catch (error) { status.textContent = error.message; return; }
+            } catch (error) {
+                const msg = error.message || "扫描参数校验失败，请检查配置。";
+                status.dataset.tone = "error";
+                status.textContent = msg;
+                helpers.onError?.(msg);
+                return;
+            }
             const key = regionKey(currentRegion());
             const requestId = ++generation;
             helpers.onSupportInvalidate?.();
@@ -1957,7 +1966,14 @@
                 if (requestId === generation) {
                     pending = false;
                     update(false);
-                    if (failure) status.textContent = failure;
+                    if (failure) {
+                        const targetEl = results && results.children.length ? results : status;
+                        helpers.onError?.(failure, {element: targetEl, tab: "slice"});
+                        status.dataset.tone = "error";
+                        status.textContent = failure;
+                    } else {
+                        delete status.dataset.tone;
+                    }
                 }
             }
         }
@@ -2210,9 +2226,30 @@
             refreshDiagnostics: () => diagnostics.refresh(),
             setTab: tab => {
                 const alias = {overview: "storage", classification: "rules", layout: "slice"}[tab] || tab;
-                if (!alias || !tabPanels[alias]) return;
+                if (!alias || !tabPanels[alias] || activeTab === alias) return;
                 activeTab = alias;
                 update(false);
+            },
+            setOverallOpen: open => {
+                overallEditorOpen = Boolean(open);
+                if (overallEditorOpen) activeTab = "slice";
+                update(false);
+            },
+            setDetailsExpanded: open => {
+                expanded = Boolean(open);
+                if (expanded) activeTab = "slice";
+                update(false);
+            },
+            setAdvancedOpen: open => {
+                classAdvOpen = Boolean(open);
+                if (classAdvOpen) activeTab = "rules";
+                update(false);
+            },
+            setCanvasMode: targetMode => {
+                if (!targetMode) return;
+                activeTab = "slice";
+                update(false);
+                root.querySelector(`[data-canvas-mode="${targetMode}"]`)?.click();
             },
             getTab: () => activeTab,
             handleNextStepAction: actionType => {

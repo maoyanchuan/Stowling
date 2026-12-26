@@ -263,11 +263,20 @@ public final class CategoryLayoutBridge {
         }
         List<CategoryScanBlock> blocks = template.blocks().stream()
                 .map(value -> toPanelBlock(value, priorSupports)).toList();
+        int totalGroups = panelTemplates.size();
         List<CategoryScanSlice> slices = template.slices().stream()
-                .map(slice -> new CategoryScanSlice(
-                slice.index(), toPosition(slice.origin()),
-                slice.reason() == null ? "" : slice.reason(),
-                slice.skippedGroupIds().stream().toList())).toList();
+                .map(slice -> {
+                    String reason = slice.reason() == null ? "" : slice.reason();
+                    List<UUID> skipped = slice.skippedGroupIds().stream().toList();
+                    if (!reason.isEmpty()) {
+                        skipped = List.of();
+                    } else if (totalGroups > 0 && skipped.size() >= totalGroups) {
+                        reason = "全部展示位为空，已跳过";
+                        skipped = List.of();
+                    }
+                    return new CategoryScanSlice(slice.index(), toPosition(slice.origin()),
+                            reason, skipped);
+                }).toList();
         Map<UUID, List<BlockPosition>> anchors = new HashMap<>();
         template.markerAnchors().forEach((id, values) -> anchors.put(id,
                 values.stream().map(CategoryLayoutBridge::toPosition).toList()));

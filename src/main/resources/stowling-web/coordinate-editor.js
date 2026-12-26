@@ -460,8 +460,182 @@
         }
     }
 
-    /** @param {string} message @param {string} [tone] @param {boolean} [scanBlocked] */
-    function setStatus(message, tone = "", scanBlocked = false) {
+    let toastTimer = null;
+
+    /** @param {string} message @param {string} [tone] */
+    function showToast(message, tone = "error") {
+        const text = String(message || "").trim();
+        const region = document.querySelector("#toast-region");
+        if (!text || !region) return;
+        region.replaceChildren();
+        const toast = document.createElement("div");
+        toast.className = `toast${tone ? " " + tone : ""}`;
+        toast.setAttribute("role", tone === "error" ? "alert" : "status");
+        const msg = document.createElement("span");
+        msg.className = "toast-message";
+        msg.textContent = text;
+        const closeBtn = document.createElement("button");
+        closeBtn.type = "button";
+        closeBtn.className = "toast-close";
+        closeBtn.setAttribute("aria-label", "关闭提示");
+        closeBtn.textContent = "×";
+        closeBtn.addEventListener("click", () => toast.remove());
+        toast.append(msg, closeBtn);
+        region.append(toast);
+        if (toastTimer) window.clearTimeout(toastTimer);
+        toastTimer = window.setTimeout(() => {
+            if (toast.isConnected) toast.remove();
+            toastTimer = null;
+        }, tone === "error" ? 6500 : 3200);
+    }
+
+    /** @param {HTMLElement|null} el */
+    function pulseErrorHighlight(el) {
+        if (!el || !el.isConnected) return;
+        el.classList.remove("coord-error-highlight");
+        void el.offsetWidth;
+        el.classList.add("coord-error-highlight");
+        window.setTimeout(() => el.classList.remove("coord-error-highlight"), 2400);
+    }
+
+    /** @param {string} message @returns {{element: HTMLElement|null, tab?: string, canvasMode?: string, expandOverall?: boolean, expandDetails?: boolean, expandAdvanced?: boolean}} */
+    function inferErrorLocation(message) {
+        const text = String(message || "");
+        const isZone = state.editorKind === "category-zone";
+        if (text.includes("名称") && !text.includes("文件夹")) return {element: nodes.name};
+        if (text.includes("文件夹名称")) {
+            return {element: document.querySelector("#folder-rename-input, #library-inline-folder-input")};
+        }
+        if (state.editorKind === "point") {
+            if (text.includes("半径")) return {element: nodes.radius};
+            if (text.includes("坐标")) return {element: nodes.x};
+        }
+        if (state.editorKind === "region") {
+            if (text.includes("坐标") || text.includes("角点") || text.includes("投影")) {
+                return {element: nodes.region.first.x};
+            }
+        }
+        if (!isZone) return {element: nodes.noticeBar || nodes.status};
+        if (text.includes("散货占比") || text.includes("散货比例")) {
+            return {element: globalCategoryContext?.fields["bulk-stacks"] || document.querySelector("#category-bulk-ratio-row"), tab: "storage"};
+        }
+        if (text.includes("每种物品保留")) {
+            return {element: globalCategoryContext?.fields["per-item-stacks"] || document.querySelector("#category-per-item-row"), tab: "storage"};
+        }
+        if (text.includes("缓存") || text.includes("不满盒")) {
+            return {element: document.querySelector("#category-no-cache-row"), tab: "storage"};
+        }
+        if (text.includes("不可堆叠") || text.includes("不可分类")) {
+            return {element: document.querySelector("#category-unstackable-overflow-row"), tab: "rules"};
+        }
+        if (text.includes("支撑方块")) {
+            const legacy = document.querySelector("#category-support-block");
+            const supportAdd = document.querySelector("#support-custom-input");
+            if (text.includes("中文名") && supportAdd) return {element: supportAdd, tab: "rules"};
+            if (legacy && globalCategoryContext?.fields["ignore-support"]?.checked) {
+                return {element: legacy, tab: "rules", expandAdvanced: true};
+            }
+            return {element: document.querySelector("#support-blocks-section"), tab: "rules"};
+        }
+        if (text.includes("物品绑定") || text.includes("额外接收") || text.includes("识别物 ID")) {
+            return {element: document.querySelector("#classification-bindings-card"), tab: "rules"};
+        }
+        if (text.includes("排除位置") || text.includes("排除标记") || text.includes("排除坐标")) {
+            return {element: document.querySelector("#classification-positions-card"), tab: "rules"};
+        }
+        if (text.includes("总选区") || text.includes("投影")) {
+            return {element: nodes.categoryOverall.first.x, tab: "slice", expandOverall: true};
+        }
+        if (text.includes("识别区") || text.includes("储存区")) {
+            if (scanEditor?.getSetupMode?.() === "scan") {
+                return {element: document.querySelector("#category-scan-map"), tab: "slice", canvasMode: "areas"};
+            }
+            return {element: document.querySelector("#category-bindings"), tab: "slice", expandDetails: true};
+        }
+        if (text.includes("站位") || text.includes("站立位置")) {
+            if (scanEditor?.getSetupMode?.() === "scan") {
+                return {element: document.querySelector("#category-scan-map"), tab: "slice", canvasMode: "stations"};
+            }
+            return {element: document.querySelector("#category-details"), tab: "slice", expandDetails: true};
+        }
+        if (text.includes("放盒")) {
+            return {element: document.querySelector("#category-scan-map"), tab: "slice", canvasMode: "box"};
+        }
+        if (text.includes("确认当前单片") || text.includes("确认单片") || text.includes("确认母版")) {
+            return {element: document.querySelector("#category-scan-apply"), tab: "slice"};
+        }
+        if (text.includes("扫描") || text.includes("核对") || text.includes("切片")
+                || text.includes("母版") || text.includes("方块") || text.includes("容器")) {
+            const res = document.querySelector("#category-scan-results");
+            const target = res && res.children.length ? res : document.querySelector("#category-scan-status");
+            return {element: target || document.querySelector("#category-scan-panel"), tab: "slice"};
+        }
+        return {element: nodes.noticeBar || nodes.status};
+    }
+
+    /** @param {HTMLElement|object|string|null} targetHint @param {string} message */
+    function revealAndFocusError(targetHint, message) {
+        let spec = null;
+        if (targetHint instanceof HTMLElement) {
+            spec = {element: targetHint};
+        } else if (targetHint && typeof targetHint === "object") {
+            spec = {...targetHint};
+        } else {
+            spec = inferErrorLocation(typeof targetHint === "string" ? targetHint : message);
+        }
+        let el = spec?.element || null;
+        if (el instanceof HTMLElement) {
+            const tabPanel = el.closest("[data-zone-panel]");
+            if (tabPanel?.dataset.zonePanel) spec.tab = spec.tab || tabPanel.dataset.zonePanel;
+            if (el.closest("#overall-corners-editor")) spec.expandOverall = true;
+            if (el.closest("#category-details")) spec.expandDetails = true;
+            if (el.closest("#classification-advanced-panel")) spec.expandAdvanced = true;
+            const ruleItem = el.closest(".category-rule-item");
+            if (ruleItem && ruleItem.dataset.expanded !== "true") {
+                setItemBindingOpen(ruleItem, true, false);
+            }
+            const subPanel = el.closest(".category-option-sub[data-collapsed='true']");
+            if (subPanel) {
+                if (subPanel.id === "category-positions-panel") {
+                    globalCategoryContext.positionsExpanded = true;
+                    updateCustomRuleState(globalCategoryContext, false);
+                } else if (subPanel.id === "category-bindings-panel") {
+                    globalCategoryContext.bindingsExpanded = true;
+                    updateCustomRuleState(globalCategoryContext, false);
+                } else if (subPanel.id === "category-support-block-row") {
+                    globalCategoryContext.supportExpanded = true;
+                    updateCategoryOptionState(globalCategoryContext, false);
+                }
+            }
+            const supportAddPanel = el.closest("#support-add-panel");
+            if (supportAddPanel && supportAddPanel.hidden) {
+                document.querySelector("#support-add-toggle")?.click();
+            }
+        }
+        if (state.editorKind === "category-zone" && scanEditor) {
+            if (spec.tab) scanEditor.setTab?.(spec.tab);
+            if (spec.expandOverall) scanEditor.setOverallOpen?.(true);
+            if (spec.expandDetails) scanEditor.setDetailsExpanded?.(true);
+            if (spec.expandAdvanced) scanEditor.setAdvancedOpen?.(true);
+            if (spec.canvasMode) scanEditor.setCanvasMode?.(spec.canvasMode);
+        }
+        if (!el || !el.isConnected) return;
+        window.requestAnimationFrame(() => {
+            if (!el.isConnected) return;
+            const focusTarget = el.matches("input, textarea, select, button") && !el.disabled && !el.hidden
+                ? el
+                : el.querySelector("input:not([disabled]):not([hidden]):not([type='hidden']), textarea:not([disabled]):not([hidden]), select:not([disabled]):not([hidden])");
+            const scrollTarget = el.hidden && el.parentElement ? el.parentElement : el;
+            scrollTarget.scrollIntoView?.({behavior: "smooth", block: "center"});
+            pulseErrorHighlight(scrollTarget);
+            if (focusTarget && typeof focusTarget.focus === "function") {
+                focusTarget.focus({preventScroll: true});
+            }
+        });
+    }
+
+    /** @param {string} message @param {string} [tone] @param {boolean} [scanBlocked] @param {HTMLElement|object|null} [errorTarget] */
+    function setStatus(message, tone = "", scanBlocked = false, errorTarget = null) {
         const text = String(message || "").trim();
         if (nodes.status) {
             nodes.status.textContent = text;
@@ -481,6 +655,8 @@
             setSaveIndicator(text, "", true);
         } else if (text && tone === "error") {
             setSaveIndicator(text, "error", false);
+            showToast(text, "error");
+            revealAndFocusError(errorTarget, text);
         }
     }
 
@@ -1202,14 +1378,14 @@
             const stacks = percent ? 0 : fields["bulk-stacks"].valueAsNumber;
             if (percent && !fields["bulk-percent"].checkValidity()) return false;
             if (!Number.isInteger(stacks) || stacks < 0 || stacks > 54) {
-                if (!silent) setStatus("散货占比请填写 0 到 54 之间的整数组数。", "error");
+                if (!silent) setStatus("散货占比请填写 0 到 54 之间的整数组数。", "error", false, fields["bulk-stacks"]);
                 return false;
             }
         }
         if (fields["storage-method"].value === "per-item") {
             const stacks = fields["per-item-stacks"].valueAsNumber;
             if (!Number.isInteger(stacks) || stacks < 1 || stacks > 54) {
-                if (!silent) setStatus("每种物品保留散货请填写 1 到 54 之间的整数组数。", "error");
+                if (!silent) setStatus("每种物品保留散货请填写 1 到 54 之间的整数组数。", "error", false, fields["per-item-stacks"]);
                 return false;
             }
         }
@@ -1703,16 +1879,26 @@
         }
         if (!message) return true;
         if (!silent) {
+            let errorTarget = null;
             if (invalidRule !== null) {
                 context.bindingsExpanded = true;
                 updateCustomRuleState(context, false);
-                setItemBindingOpen(context.fields["rules-list"].children[invalidRule], true, false);
+                const ruleCard = context.fields["rules-list"].children[invalidRule];
+                setItemBindingOpen(ruleCard, true, false);
+                errorTarget = ruleCard;
             } else if (invalidPositions) {
                 context.recognitionExpanded = true;
                 context.positionsExpanded = true;
                 updateCustomRuleState(context, false);
+                errorTarget = context.fields["positions-list"]?.closest(".category-option-sub")
+                    || document.querySelector("#classification-positions-card");
+            } else if (options.multiItemBindingsEnabled && !options.multiItemBindings.length) {
+                context.bindingsExpanded = true;
+                updateCustomRuleState(context, false);
+                errorTarget = context.fields["add-rule"]
+                    || document.querySelector("#classification-bindings-card");
             }
-            setStatus(message, "error");
+            setStatus(message, "error", false, errorTarget);
         }
         return false;
     }
@@ -2561,6 +2747,11 @@
         }
 
         if (kind === "category-zone") {
+            const setupSelect = document.querySelector("#category-setup-mode");
+            if (setupSelect) {
+                setupSelect.value = coordinate.setupMode
+                    || (coordinate.saved && !coordinate.scan ? "manual" : "scan");
+            }
             writeRegionFields(nodes.categoryOverall, coordinate.overallRegion || emptyRegion());
             writeCategoryOptions(coordinate.categoryOptions || defaultCategoryOptions());
             renderCategoryBindings(coordinate.bindings || [emptyBinding()]);
@@ -2654,15 +2845,15 @@
             coordinate.storageMode = nodes.regionStorageMode?.value || "NORMAL";
             return coordinate;
         }
-        // category-zone
-        if (scanEditor && !scanEditor.canSave()) {
-            if (!silent) setStatus("请先在「单片与选区」确认当前单片并应用。", "error");
-            return null;
-        }
+        // category-zone:先校验表单参数（储存设置 / 识别规则），有错直接跳去展开对应子项，再校验单片应用状态
         const contexts = [globalCategoryContext, ...Array.from(
             nodes.categoryBindings.children, card => bindingOptions.get(card)
         )];
         if (!contexts.every(ctx => validateCategoryOptions(ctx, silent))) return null;
+        if (scanEditor && !scanEditor.canSave()) {
+            if (!silent) setStatus("请先在「单片与选区」确认当前单片并应用。", "error");
+            return null;
+        }
         if (standingEditor && !standingEditor.valid()) {
             if (!silent) setStatus("请为每个站位选择有效的识别区与储存区。", "error");
             return null;
@@ -5003,6 +5194,9 @@
         changed: () => {
             dirty = true;
             updateMetaPill();
+        },
+        onError: (message, targetHint = null) => {
+            setStatus(message, "error", false, targetHint);
         },
         onAutoSaveCandidate: ({immediate = false} = {}) => {
             scheduleAutoSave(immediate ? 0 : 450);

@@ -73,6 +73,49 @@ class CategoryLayoutBridgeTest {
         assertEquals(1, panel.scan().sliceCount());
         assertFalse(panel.bindings().isEmpty());
         assertEquals("MARKER_CONTAINER_CONTENTS", panel.bindings().getFirst().ruleId());
+
+        // VERIFY in auto mode must preserve container-contents rule and succeed
+        var verifyReq = new CategoryScanRequest(area, panel.scan(), options, false, null);
+        var verifyModuleReq = CategoryLayoutBridge.toModuleRequest(verifyReq);
+        assertEquals(ScanOperation.VERIFY, verifyModuleReq.operation());
+        assertEquals(com.stowling.modules.category.RecognitionMode.CONTAINER_CONTENTS,
+                verifyModuleReq.recognitionMode());
+        CategoryLayoutResult verifyRes = CategoryLayoutAnalyzer.analyze(verifyModuleReq, world);
+        CategoryScanResult verifiedPanel = CategoryLayoutBridge.toPanelResult(
+                verifyReq, verifyRes, UUID.randomUUID());
+        assertEquals(1, verifiedPanel.bindings().size());
+        assertEquals("MARKER_CONTAINER_CONTENTS", verifiedPanel.bindings().getFirst().ruleId());
+    }
+
+    @Test
+    void convertsAllSkippedDisplaySliceToWholeSliceReasonWithoutThrowing() {
+        var area = new AreaBounds(0, 64, 0, 0, 64, 0);
+        var markerOptions = new CategoryZoneOptions("single", "marker", "bulk", "inside-box", "",
+                false, "", 27);
+        var groupId = UUID.randomUUID();
+        var template = new CategoryBindingDefinition(groupId, area, area, "DIRECT_BLOCK_ID",
+                List.of(), List.of(), null, dev.stowling.v2.model.StoragePolicy.DEFAULT, false,
+                "组 1", false, markerOptions, new dev.stowling.v2.model.CategoryStandingPlan(
+                        false, List.of()));
+        var existingScan = new dev.stowling.v2.scan.CategoryScanDefinition(area,
+                "minecraft:overworld", "X", 1, 0, 1, List.of(template),
+                List.of(new dev.stowling.v2.scan.CategoryScanBlock(new BlockPosition(0, 64, 0),
+                        "minecraft:barrel", "barrel", "north", null, 0, false)),
+                List.of());
+        var verifyReq = new CategoryScanRequest(area, existingScan, markerOptions, false, null);
+        var world = new CategoryWorldObservation(new BlockPos(0, 64, 0),
+                new BlockPos(0, 64, 0), Identifier.parse("minecraft:overworld"), 4.5,
+                List.of(new ObservedBlock(new BlockPos(0, 64, 0),
+                        Identifier.parse("minecraft:barrel"),
+                        BlockKind.BARREL, Direction.NORTH, null, 0, false, false, true, true,
+                        false, false)),
+                List.of(), Map.of(), List.of(), null, Map.of());
+        var result = CategoryLayoutAnalyzer.analyze(
+                CategoryLayoutBridge.toModuleRequest(verifyReq), world);
+        var panel = CategoryLayoutBridge.toPanelResult(verifyReq, result, UUID.randomUUID());
+        assertEquals(1, panel.scan().slices().size());
+        assertFalse(panel.scan().slices().getFirst().reason().isEmpty());
+        assertTrue(panel.scan().slices().getFirst().skippedTemplateIds().isEmpty());
     }
 
     @Test

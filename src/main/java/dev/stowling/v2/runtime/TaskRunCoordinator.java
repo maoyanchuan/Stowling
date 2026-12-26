@@ -46,7 +46,9 @@ public final class TaskRunCoordinator {
     private final Map<UUID, TaskDefinition> pickupTasks = new LinkedHashMap<>();
     private final Map<UUID, PendingFollowUp> pendingFollowUps = new LinkedHashMap<>();
     private final ArrayDeque<UUID> failedFoodTasks = new ArrayDeque<>();
+    private final ArrayDeque<UUID> failedPickupTasks = new ArrayDeque<>();
     private volatile Consumer<UUID> onFoodTaskFailed = ignored -> { };
+    private volatile Consumer<UUID> onPickupTaskFailed = ignored -> { };
     private AppConfig config = AppConfig.empty();
     private long sequence;
 
@@ -55,6 +57,10 @@ public final class TaskRunCoordinator {
 
     public void setOnFoodTaskFailed(Consumer<UUID> listener) {
         this.onFoodTaskFailed = Objects.requireNonNull(listener, "listener");
+    }
+
+    public void setOnPickupTaskFailed(Consumer<UUID> listener) {
+        this.onPickupTaskFailed = Objects.requireNonNull(listener, "listener");
     }
 
     public TaskRunCoordinator(TaskSchedulerPort scheduler, BooleanSupplier inWorld,
@@ -224,6 +230,7 @@ public final class TaskRunCoordinator {
 
     public void tick() {
         List<UUID> disabledFoodTasks;
+        List<UUID> disabledPickupTasks;
         synchronized (this) {
             while (!commands.isEmpty()) {
                 commands.remove().run();
@@ -305,9 +312,15 @@ public final class TaskRunCoordinator {
             disabledFoodTasks = failedFoodTasks.isEmpty()
                     ? List.of() : new ArrayList<>(failedFoodTasks);
             failedFoodTasks.clear();
+            disabledPickupTasks = failedPickupTasks.isEmpty()
+                    ? List.of() : new ArrayList<>(failedPickupTasks);
+            failedPickupTasks.clear();
         }
         for (UUID taskId : disabledFoodTasks) {
             onFoodTaskFailed.accept(taskId);
+        }
+        for (UUID taskId : disabledPickupTasks) {
+            onPickupTaskFailed.accept(taskId);
         }
     }
 
@@ -354,7 +367,13 @@ public final class TaskRunCoordinator {
                 failedFoodTasks.add(run.taskId());
             }
             if (pickupTasks.containsKey(run.taskId())) {
-                onPickupFinished(run, state);
+                if (state == TaskRunState.FAILED) {
+                    pickupChecks.keySet().removeIf(trigger -> trigger.targetTaskId().equals(run.taskId()));
+                    pendingFollowUps.remove(run.taskId());
+                    failedPickupTasks.add(run.taskId());
+                } else {
+                    onPickupFinished(run, state);
+                }
             }
         } else {
             active.put(run.runId(), run);

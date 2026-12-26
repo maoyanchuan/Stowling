@@ -46,6 +46,10 @@ public interface DroppedItemPickupAccess {
 
     BlockPos locateDroppedItem(UUID entityId, ScanArea pickupArea);
 
+    default BlockPos standingSupportForDrop(BlockPos dropPos) {
+        return dropPos.below();
+    }
+
     MovementState moveTo(BlockPos pos, Identifier dimension, boolean moveToContainer, boolean start);
 
     void cancelMove();
@@ -185,6 +189,16 @@ public interface DroppedItemPickupAccess {
                 return null;
             }
             return item.blockPosition();
+        }
+
+        @Override
+        public BlockPos standingSupportForDrop(BlockPos dropPos) {
+            if (minecraft.level == null) {
+                return dropPos.below();
+            }
+            var state = minecraft.level.getBlockState(dropPos);
+            boolean emptyCollision = state.getCollisionShape(minecraft.level, dropPos).isEmpty();
+            return emptyCollision ? dropPos.below() : dropPos;
         }
 
         @Override

@@ -60,6 +60,7 @@ public final class StowlingRuntime implements AutoCloseable {
         var service = new V2ControlServiceImpl(configs, modules::inventory, storageSettings,
                 modules.coordinator(), modules::configure);
         modules.coordinator().setOnFoodTaskFailed(service::disableAutoEatListeningOnFailure);
+        modules.coordinator().setOnPickupTaskFailed(service::disablePickupListeningOnFailure);
         service.setWarehouse(modules::warehouse);
         service.setCategoryScanner(modules::scanCategoryZone);
         service.setBackpack(modules::playerInventory, modules::setPlayerInventoryLocked);

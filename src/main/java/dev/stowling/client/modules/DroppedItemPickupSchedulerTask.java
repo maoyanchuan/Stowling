@@ -342,11 +342,13 @@ public final class DroppedItemPickupSchedulerTask implements SchedulerTask {
             if (moveStarted) {
                 access.cancelMove();
                 moveStarted = false;
+                pickedCount++;
             }
             dropIndex++;
             return proceedAfterDropsBatch();
         }
-        MovementState state = access.moveTo(pos, parameters.dimension(), false, !moveStarted);
+        BlockPos moveTarget = access.standingSupportForDrop(pos);
+        MovementState state = access.moveTo(moveTarget, parameters.dimension(), false, !moveStarted);
         if (state.status() == MovementStatus.IN_PROGRESS) {
             moveStarted = true;
             return TaskStep.running();
@@ -354,8 +356,11 @@ public final class DroppedItemPickupSchedulerTask implements SchedulerTask {
         moveStarted = false;
         if (state.status() != MovementStatus.SUCCESS) {
             unreachableIds.add(target.uuid());
-            failures.add("无法到达掉落物 [" + pos.getX() + ", " + pos.getY() + ", " + pos.getZ() + "]："
-                    + Objects.requireNonNullElse(state.reason(), "移动失败"));
+            String failure = "无法到达掉落物 [" + pos.getX() + ", " + pos.getY() + ", " + pos.getZ() + "]："
+                    + Objects.requireNonNullElse(state.reason(), "移动失败");
+            if (!failures.contains(failure)) {
+                failures.add(failure);
+            }
             dropIndex++;
             return proceedAfterDropsBatch();
         }
@@ -1001,6 +1006,11 @@ public final class DroppedItemPickupSchedulerTask implements SchedulerTask {
     }
 
     private TaskStep finishSuccess() {
+        if (pickedCount == 0 && !unreachableIds.isEmpty()) {
+            String detail = failures.isEmpty() ? "" : "；" + String.join("；", failures);
+            return TaskStep.failed("无法到达检测范围内的全部 " + unreachableIds.size()
+                    + " 个掉落物" + detail);
+        }
         StringBuilder message = new StringBuilder("拾取完成");
         if (packedBoxes > 0) {
             message.append("，已打包 ").append(packedBoxes).append(" 盒");

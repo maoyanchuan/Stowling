@@ -1034,6 +1034,39 @@ public final class V2ControlServiceImpl implements V2ControlService {
         save(current.revision(), updated);
     }
 
+    public synchronized void disablePickupListeningOnFailure(UUID id) {
+        if (id == null) {
+            return;
+        }
+        V2ConfigSnapshot current = configs.read();
+        AutoClassifyDefinition existing = current.config().autoClassifyTasks().stream()
+                .filter(item -> item.id().equals(id) && item.kind() == Kind.PICKUP)
+                .findFirst()
+                .orElse(null);
+        if (existing == null || !existing.enabled()) {
+            return;
+        }
+        AutoClassifyDefinition disabled = withEnabled(existing, false);
+        Set<UUID> triggerIds = AutoClassifyTaskFactory.ownedTriggerIds(List.of(existing));
+        AppConfig config = current.config();
+        AppConfig updated = new AppConfig(
+                AppConfig.CURRENT_SCHEMA_VERSION,
+                config.coordinates(),
+                config.tasks(),
+                config.regions(),
+                config.categoryZones(),
+                config.triggers().stream()
+                        .filter(trigger -> !triggerIds.contains(trigger.id()))
+                        .toList(),
+                config.taskFolders(),
+                config.autoClassifyTasks().stream()
+                        .map(item -> item.id().equals(id) ? disabled : item)
+                        .toList(),
+                config.coordinateCatalog()
+        );
+        save(current.revision(), updated);
+    }
+
     @Override
     public synchronized AutoEatTaskListResponse deleteAutoEatTask(UUID id,
         RevisionRequest request) {

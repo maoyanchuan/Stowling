@@ -282,16 +282,47 @@ class TaskRunCoordinatorTest {
     void droppedItemListenerTriggersPickupTaskAtConfiguredInterval() {
         var pickupId = UUID.randomUUID();
         var coordinateId = UUID.randomUUID();
-        var pickup = new TaskDefinition(pickupId, "??", TaskPriority.NORMAL, false,
+        var pickup = new TaskDefinition(pickupId, "拾取", TaskPriority.NORMAL, false,
                 List.of(TaskStep.action(UUID.randomUUID(), dev.stowling.v2.config.ConfigValidator.DROPPED_ITEM_PICKUP,
                         Map.of("areaRef", "coordinate:" + coordinateId,
                                 "cacheLocationRef", "coordinate:" + coordinateId))));
-        var trigger = TaskTriggerDefinition.droppedItems(UUID.randomUUID(), "????", pickupId,
+        var trigger = TaskTriggerDefinition.droppedItems(UUID.randomUUID(), "掉落监听", pickupId,
                 TaskPriority.NORMAL, 100, 100, coordinateId, null);
         var config = new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION, List.of(), List.of(pickup),
                 List.of(), List.of(), List.of(trigger), List.of(), List.of());
         scheduler.droppedItems = true;
         runs.configure(config);
+        runs.tick();
+        assertEquals(1, scheduler.submitted);
+    }
+
+    @Test
+    void failedPickupDisablesListenerAndStopsRepeatingRuns() {
+        var pickupId = UUID.randomUUID();
+        var coordinateId = UUID.randomUUID();
+        var pickup = new TaskDefinition(pickupId, "掉落物拾取", TaskPriority.NORMAL, false,
+                List.of(TaskStep.action(UUID.randomUUID(), dev.stowling.v2.config.ConfigValidator.DROPPED_ITEM_PICKUP,
+                        Map.of("areaRef", "coordinate:" + coordinateId,
+                                "cacheLocationRef", "coordinate:" + coordinateId))));
+        var trigger = TaskTriggerDefinition.droppedItems(UUID.randomUUID(), "掉落监听", pickupId,
+                TaskPriority.NORMAL, 100, 100, coordinateId, null);
+        var config = new AppConfig(AppConfig.CURRENT_SCHEMA_VERSION, List.of(), List.of(pickup),
+                List.of(), List.of(), List.of(trigger), List.of(), List.of());
+        var disabled = new java.util.ArrayList<UUID>();
+        runs.setOnPickupTaskFailed(disabled::add);
+        runs.configure(config);
+
+        scheduler.droppedItems = true;
+        scheduler.status = SchedulerTaskStatus.FAILED;
+        scheduler.reason = "无法到达检测范围内的全部 5 个掉落物";
+        runs.tick();
+
+        assertEquals(1, scheduler.submitted);
+        assertEquals(List.of(pickupId), disabled);
+        assertTrue(runs.runs().triggers().isEmpty());
+        assertEquals(TaskRunState.FAILED, runs.runs().runs().getFirst().state());
+
+        scheduler.time = scheduler.time.plusSeconds(30);
         runs.tick();
         assertEquals(1, scheduler.submitted);
     }

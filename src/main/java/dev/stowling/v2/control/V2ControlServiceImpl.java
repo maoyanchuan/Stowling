@@ -2197,7 +2197,7 @@ public final class V2ControlServiceImpl implements V2ControlService {
             var priorTemplates = existing != null && existing.scan() != null
                     ? dev.stowling.v2.scan.CategoryRescan.defaultsForSave(existing.scan(),
                             requestedScan)
-                    : List.<CategoryBindingDefinition>of();
+                    : requestedScan.templates();
             var templates = bindings(requestedBindings, priorTemplates, options);
             dev.stowling.v2.scan.CategoryScanResult result;
             try {
@@ -2341,7 +2341,8 @@ public final class V2ControlServiceImpl implements V2ControlService {
                 effective.validateActiveRules();
             }
             String ruleId = unstackable ? CategoryRuleRegistry.UNSTACKABLE
-                    : effective == null ? binding.ruleId() : effective.ruleId();
+                    : effective == null || "auto".equals(effective.recognitionMode())
+                            ? binding.ruleId() : effective.ruleId();
             if (!unstackable && globalOptions != null
                     && CategoryRuleRegistry.UNSTACKABLE.equals(ruleId)) {
                 throw new V2ValidationException("不可堆叠分类需要在整个分类区选择");

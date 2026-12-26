@@ -56,8 +56,10 @@ public final class CategoryLayoutBridge {
         CategoryScanDefinition source = request.scan() != null
                 ? request.scan() : request.previousScan();
         CategoryZoneOptions options = request.categoryOptions();
+        String explicitMode = options == null ? null : options.recognitionMode();
         RecognitionMode recognition = recognitionMode(request, source, options, operation);
-        CategoryLayoutTemplate existing = source == null ? null : toModuleTemplate(source);
+        CategoryLayoutTemplate existing = source == null ? null
+                : toModuleTemplate(source, explicitMode);
         boolean autoStanding = request.autoStandingEnabled() != null
                 ? request.autoStandingEnabled()
                 : source != null && source.autoStandingEnabled();
@@ -92,20 +94,25 @@ public final class CategoryLayoutBridge {
         CategoryScanDefinition prior = request.scan() != null
                 ? request.scan() : request.previousScan();
         CategoryLayoutTemplate template = result.template();
-        List<CategoryBindingDefinition> rawTemplates = panelTemplates(request, prior, template);
-        List<CategoryBindingDefinition> panelTemplates =
-                template.resolvedRecognitionMode() == RecognitionMode.CONTAINER_CONTENTS
-                        ? rawTemplates.stream()
-                                .map(value -> withRule(value,
-                                        CategoryRuleRegistry.CONTAINER_CONTENTS))
-                                .toList()
-                        : rawTemplates;
+        List<CategoryBindingDefinition> panelTemplates = panelTemplates(request, prior, template);
         CategoryScanDefinition scan = toPanelScan(request, prior, template, panelTemplates);
-        List<CategoryBindingDefinition> bindings = result.bindings().stream()
-                .map(binding -> panelBinding(binding, template, panelTemplates, prior))
-                .toList();
-        if (bindings.isEmpty() && scan.slices().size() == scan.sliceCount()) {
-            bindings = SavedCategoryLayout.savedBindings(scan);
+        List<CategoryBindingDefinition> bindings;
+        if (scan.slices().size() == scan.sliceCount()) {
+            if (request.scan() != null) {
+                bindings = SavedCategoryLayout.savedBindings(scan);
+            } else {
+                try {
+                    bindings = SavedCategoryLayout.savedBindings(scan);
+                } catch (IllegalArgumentException ignored) {
+                    bindings = result.bindings().stream()
+                            .map(binding -> panelBinding(binding, template, panelTemplates, prior))
+                            .toList();
+                }
+            }
+        } else {
+            bindings = result.bindings().stream()
+                    .map(binding -> panelBinding(binding, template, panelTemplates, prior))
+                    .toList();
         }
         CategoryScanResult.RefreshSummary refresh = result.refreshSummary() == null ? null
                 : new CategoryScanResult.RefreshSummary(validSlices(template.slices()),
@@ -157,9 +164,10 @@ public final class CategoryLayoutBridge {
         return RecognitionMode.MARKER;
     }
 
-    private static CategoryLayoutTemplate toModuleTemplate(CategoryScanDefinition scan) {
+    private static CategoryLayoutTemplate toModuleTemplate(
+            CategoryScanDefinition scan, String explicitMode) {
         List<TemplateGroup> groups = scan.templates().stream()
-                .map(CategoryLayoutBridge::toGroup).toList();
+                .map(binding -> toGroup(binding, explicitMode)).toList();
         List<ObservedBlock> blocks = scan.blocks().stream()
                 .map(CategoryLayoutBridge::toObservedBlock).toList();
         List<SliceStatus> slices = scan.slices().stream()
@@ -179,7 +187,7 @@ public final class CategoryLayoutBridge {
                 .flatMap(value -> value.blockIds().stream().map(id -> new DeclaredFacility(
                         toBlockPos(value.position()), Identifier.parse(id))))
                 .toList();
-        RecognitionMode mode = scan.templates().stream().allMatch(group ->
+        RecognitionMode mode = groups.stream().allMatch(group ->
                 CategoryRuleRegistry.CONTAINER_CONTENTS.equals(group.ruleId()))
                 ? RecognitionMode.CONTAINER_CONTENTS : RecognitionMode.MARKER;
         return new CategoryLayoutTemplate(toBlockPos(scan.area(), true),
@@ -192,7 +200,7 @@ public final class CategoryLayoutBridge {
                         ? null : toBlockPos(scan.boxPlacementPosition()));
     }
 
-    private static TemplateGroup toGroup(CategoryBindingDefinition binding) {
+    private static TemplateGroup toGroup(CategoryBindingDefinition binding, String explicitMode) {
         CategoryStandingPlan plan = binding.standingPlan();
         BlockPos standing = null;
         if (plan.enabled() && !plan.points().isEmpty()) {
@@ -203,9 +211,31 @@ public final class CategoryLayoutBridge {
                 ? binding.categoryOptions().ignoreSupportBlock() : null;
         Boolean ignoreRepeated = binding.optionsEnabled() && binding.categoryOptions() != null
                 ? binding.categoryOptions().ignoreRepeatedBlocks() : null;
+        String ruleId = resolveGroupRuleId(binding, explicitMode);
         return new TemplateGroup(binding.id(), binding.name(), toBlockBox(binding.markerArea()),
-                toBlockBox(binding.storageArea()), binding.ruleId(), modulePlan,
+                toBlockBox(binding.storageArea()), ruleId, modulePlan,
                 ignoreSupport, ignoreRepeated, extraRules(binding.categoryOptions()));
+    }
+
+    private static String resolveGroupRuleId(
+            CategoryBindingDefinition binding, String explicitMode) {
+        if (binding.optionsEnabled() && binding.categoryOptions() != null) {
+            String local = binding.categoryOptions().recognitionMode();
+            if ("container-item".equals(local)) {
+                return CategoryRuleRegistry.CONTAINER_CONTENTS;
+            }
+            if ("marker".equals(local)) {
+                return "DIRECT_BLOCK_ID";
+            }
+            return binding.ruleId();
+        }
+        if ("container-item".equals(explicitMode)) {
+            return CategoryRuleRegistry.CONTAINER_CONTENTS;
+        }
+        if ("marker".equals(explicitMode)) {
+            return "DIRECT_BLOCK_ID";
+        }
+        return binding.ruleId();
     }
 
     private static ObservedBlock toObservedBlock(CategoryScanBlock block) {
@@ -241,12 +271,24 @@ public final class CategoryLayoutBridge {
             prior.templates().forEach(binding -> old.put(binding.id(), binding));
         }
         return template.groups().stream().map(group -> {
+            String ruleId = panelRuleId(group.ruleId(), template.resolvedRecognitionMode());
             CategoryBindingDefinition value = old.get(group.id());
-            return value == null ? new CategoryBindingDefinition(group.id(),
-                    toArea(group.markerArea()),
-                    toArea(group.storageArea()), group.ruleId(), List.of(), List.of(), null,
-                    StoragePolicy.DEFAULT, false, group.name(), false, request.categoryOptions(),
-                    panelStanding(group.standingPlan())) : value;
+            if (value == null) {
+                return new CategoryBindingDefinition(group.id(),
+                        toArea(group.markerArea()),
+                        toArea(group.storageArea()), ruleId, List.of(), List.of(), null,
+                        StoragePolicy.DEFAULT, false, group.name(), false,
+                        request.categoryOptions(), panelStanding(group.standingPlan()));
+            }
+            CategoryStandingPlan standing = value.standingPlan();
+            if (template.autoStandingEnabled() && group.standingPlan().enabled()
+                    && (prior == null || !prior.autoStandingEnabled() || !standing.enabled())) {
+                standing = panelStanding(group.standingPlan());
+            }
+            if (ruleId.equals(value.ruleId()) && standing.equals(value.standingPlan())) {
+                return value;
+            }
+            return withRuleAndStanding(value, ruleId, standing);
         }).toList();
     }
 
@@ -426,15 +468,24 @@ public final class CategoryLayoutBridge {
                 false, false)));
     }
 
-    private static CategoryBindingDefinition withRule(
-            CategoryBindingDefinition value, String ruleId) {
-        if (ruleId.equals(value.ruleId())) {
-            return value;
+    private static String panelRuleId(String ruleId, RecognitionMode resolvedMode) {
+        if (resolvedMode == RecognitionMode.CONTAINER_CONTENTS
+                || CategoryRuleRegistry.CONTAINER_CONTENTS.equals(ruleId)) {
+            return CategoryRuleRegistry.CONTAINER_CONTENTS;
         }
+        if (resolvedMode == RecognitionMode.UNSTACKABLE
+                || CategoryRuleRegistry.UNSTACKABLE.equals(ruleId)) {
+            return CategoryRuleRegistry.UNSTACKABLE;
+        }
+        return "DIRECT_BLOCK_ID";
+    }
+
+    private static CategoryBindingDefinition withRuleAndStanding(
+            CategoryBindingDefinition value, String ruleId, CategoryStandingPlan standing) {
         return new CategoryBindingDefinition(value.id(), value.markerArea(), value.storageArea(),
                 ruleId, value.ignoredMarkerBlockIds(), value.containerOverrides(),
                 value.standingArea(), value.storagePolicy(), value.wholeStorage(), value.name(),
-                value.optionsEnabled(), value.categoryOptions(), value.standingPlan());
+                value.optionsEnabled(), value.categoryOptions(), standing);
     }
 
     private static int validSlices(List<SliceStatus> slices) {

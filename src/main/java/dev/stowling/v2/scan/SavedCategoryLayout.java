@@ -46,8 +46,11 @@ public final class SavedCategoryLayout {
         for (var block : scan.blocks().stream().filter(CategoryScanBlock::container).toList()) {
             long owners = scan.templates().stream().filter(template ->
                     template.storageArea().contains(block.bounds())).count();
-            boolean declared = ScanFacilities.display(scan, block, 0) || scan.facilities().stream()
-                    .anyMatch(f -> ScanFacilities.matches(f, block, scan.axis(), 0));
+            boolean markerContainer = scan.templates().stream().anyMatch(template ->
+                    template.markerArea().contains(block.bounds()));
+            boolean declared = markerContainer || ScanFacilities.display(scan, block, 0)
+                    || scan.facilities().stream()
+                            .anyMatch(f -> ScanFacilities.matches(f, block, scan.axis(), 0));
             if (owners > 1 || owners == 0 && !declared) {
                 throw new IllegalArgumentException("扫描母版的容器归属不完整或重叠");
             }

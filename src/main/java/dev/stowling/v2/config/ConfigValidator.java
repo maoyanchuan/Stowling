@@ -2055,7 +2055,8 @@ public final class ConfigValidator {
                     throw new V2ValidationException("整片储存区对应仅支持标记箱/木桶识别方式");
                 }
                 if (binding.markerArea().equals(binding.storageArea())
-                        && !CategoryRuleRegistry.UNSTACKABLE.equals(binding.ruleId())) {
+                        && !CategoryRuleRegistry.UNSTACKABLE.equals(binding.ruleId())
+                        && !CategoryRuleRegistry.CONTAINER_CONTENTS.equals(binding.ruleId())) {
                     throw new V2ValidationException(
                             "category marker and storage areas must differ"
                     );

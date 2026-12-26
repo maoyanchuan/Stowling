@@ -33,6 +33,14 @@ public final class StowlingClient implements ClientModInitializer {
                 () -> runtime == null
                 ? MenuLitematicaSnapshot.unavailable("服务未就绪")
                 : runtime.readLitematicaSelection());
+        ClientLifecycleEvents.CLIENT_STOPPING.register(client -> {
+            ItemIconService.SHARED.closeRenderQueue();
+            if (runtime != null) {
+                runtime.close();
+                runtime = null;
+            }
+            BaritoneShutdown.shutdownIfLoaded();
+        });
         try {
             runtime = StowlingRuntime.start(Minecraft.getInstance());
         } catch (IOException | RuntimeException exception) {
@@ -42,13 +50,6 @@ public final class StowlingClient implements ClientModInitializer {
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             if (runtime != null) {
                 runtime.tick();
-            }
-        });
-        ClientLifecycleEvents.CLIENT_STOPPING.register(client -> {
-            ItemIconService.SHARED.closeRenderQueue();
-            if (runtime != null) {
-                runtime.close();
-                runtime = null;
             }
         });
     }
